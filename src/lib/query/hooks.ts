@@ -15,7 +15,7 @@ import {
   fetchFollowUpReminders,
 } from '@/lib/api';
 
-export function useVisits(filters?: { doctorId?: string; status?: string; date?: string }) {
+export function useVisits(filters?: { doctorId?: string; status?: string; date?: string; onlyToday?: boolean }) {
   return useQuery({
     queryKey: queryKeys.visits.list(filters),
     queryFn: () => fetchVisits(filters),

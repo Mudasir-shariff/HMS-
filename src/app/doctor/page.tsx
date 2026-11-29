@@ -28,7 +28,7 @@ export default function DoctorPage() {
     isError: visitsError,
     error: visitsErrObj,
     refetch: refetchVisits,
-  } = useVisits();
+  } = useVisits({ onlyToday: true }); // Doctor queue: today's visits only
   const { data: patients = [] } = usePatients();
   const { data: doctors = [] } = useDoctors();
   const { data: prescriptions = [] } = usePrescriptions();

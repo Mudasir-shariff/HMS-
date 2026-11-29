@@ -105,18 +105,18 @@ export async function fetchDoctors(): Promise<Doctor[]> {
         created_at: doc.created_at,
         user: user
           ? {
-              id: user.id,
-              email: user.email || '',
-              full_name: user.full_name,
-              role: user.role,
-              phone: user.phone || undefined,
-              specialization: user.specialization,
-              consultation_room: user.consultation_room,
-              consultation_fee: user.consultation_fee,
-              opd_timings: user.opd_timings,
-              is_active: user.is_active,
-              created_at: user.created_at,
-            }
+            id: user.id,
+            email: user.email || '',
+            full_name: user.full_name,
+            role: user.role,
+            phone: user.phone || undefined,
+            specialization: user.specialization,
+            consultation_room: user.consultation_room,
+            consultation_fee: user.consultation_fee,
+            opd_timings: user.opd_timings,
+            is_active: user.is_active,
+            created_at: user.created_at,
+          }
           : undefined,
       });
     }
@@ -197,7 +197,7 @@ export async function fetchPatients(search?: string): Promise<Patient[]> {
   }
 }
 
-export async function fetchVisits(filters?: { doctorId?: string; status?: string; date?: string }): Promise<Visit[]> {
+export async function fetchVisits(filters?: { doctorId?: string; status?: string; date?: string; onlyToday?: boolean }): Promise<Visit[]> {
   try {
     const supabase = createClient();
     let query = supabase
@@ -222,6 +222,16 @@ export async function fetchVisits(filters?: { doctorId?: string; status?: string
     }
     if (filters?.status) {
       query = query.eq('status', filters.status);
+    }
+    if (filters?.onlyToday) {
+      // Filter to visits created today (local calendar day, UTC range)
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const todayEnd = new Date();
+      todayEnd.setHours(23, 59, 59, 999);
+      query = query
+        .gte('created_at', todayStart.toISOString())
+        .lte('created_at', todayEnd.toISOString());
     }
 
     const res = await withTimeout(query);

@@ -1,7 +1,7 @@
 export const queryKeys = {
   visits: {
     all: ['visits'] as const,
-    list: (filters?: { doctorId?: string; status?: string; date?: string }) =>
+    list: (filters?: { doctorId?: string; status?: string; date?: string; onlyToday?: boolean }) =>
       ['visits', 'list', filters] as const,
     detail: (id: string) => ['visits', 'detail', id] as const,
   },
