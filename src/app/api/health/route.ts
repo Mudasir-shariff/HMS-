@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { getSupabaseServerKey, getSupabaseUrl } from '@/lib/supabase/config';
 
 export async function GET() {
   const startTime = Date.now();
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = getSupabaseUrl();
+  const apiKey = getSupabaseServerKey();
 
-  if (!url || !anonKey) {
+  if (!url || !apiKey) {
     return NextResponse.json(
       {
         status: 'unhealthy',
@@ -18,7 +19,7 @@ export async function GET() {
   }
 
   try {
-    const supabase = createClient(url, anonKey, {
+    const supabase = createClient(url, apiKey, {
       auth: { persistSession: false },
     });
 

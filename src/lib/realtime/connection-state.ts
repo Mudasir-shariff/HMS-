@@ -1,3 +1,5 @@
+import { isSupabaseConfigured } from '../supabase/config';
+
 export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline';
 
 export type SubscriptionEventStatus =
@@ -89,11 +91,5 @@ export function computeSubscriptionTransition(
  * does not continuously retry against placeholder endpoints.
  */
 export function isSupabaseClientConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
-  const key = (
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  )?.trim();
-
-  return Boolean(url && key && url !== 'your-supabase-url' && !url.includes('placeholder'));
+  return isSupabaseConfigured();
 }

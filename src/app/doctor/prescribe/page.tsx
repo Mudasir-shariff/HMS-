@@ -39,7 +39,8 @@ import { broadcastChange } from '@/lib/realtime/realtime-provider';
 import { pushPrescriptionToSupabase, isSupabaseConfigured } from '@/lib/supabase/sync';
 import { recordAuditLog } from '@/lib/audit/logger';
 import { CLINICAL_MEDICINES } from '@/lib/data/medicines';
-import type { PrescriptionItem, LabTestOrder, Prescription, Visit } from '@/lib/types/database';
+import { PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
+import type { PrescriptionItem, LabTestOrder, Prescription, Visit, Patient, PatientGender } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
 const LAB_TEST_SUGGESTIONS = [
@@ -150,6 +151,7 @@ function PrescribeContent() {
   const patientName = searchParams.get('name') || 'Patient';
   const uhid = searchParams.get('uhid') || 'H-0001';
   const age = searchParams.get('age') || '30';
+  const genderParam = normalizePatientGender(searchParams.get('gender'));
   const doctorId = searchParams.get('doctorId') || user?.doctorId || user?.id || '';
   const uaid = searchParams.get('uaid') || ''; // if in-patient
   const stayDayNumber = searchParams.get('day') ? Number(searchParams.get('day')) : undefined;
@@ -246,7 +248,9 @@ function PrescribeContent() {
   const [additionalNote, setAdditionalNote] = useState(
     settings.prescription_footer || "Please follow the doctor's advice. Consult the hospital if symptoms worsen."
   );
-  const [patientGender, setPatientGender] = useState<'Male' | 'Female' | 'Other'>('Male');
+  const [genderOverride, setGenderOverride] = useState<PatientGender | null>(null);
+  const patientGender: PatientGender =
+    genderOverride ?? normalizePatientGender(activePatient?.gender) ?? genderParam ?? 'Male';
   const savedNotes = existingRx?.notes || activeVisit?.instructions || '';
   const [instructions, setInstructions] = useState(() =>
     savedNotes
@@ -572,6 +576,29 @@ function PrescribeContent() {
       }
 
       await pushPrescriptionToSupabase(rxPayload, { throwOnError: true });
+    }
+
+    // Best-effort sync of patient sex/gender if missing or updated during consultation
+    if (activePatient?.id && activePatient.gender !== patientGender) {
+      const updatedPatient: Patient = {
+        ...activePatient,
+        gender: patientGender,
+        updated_at: new Date().toISOString(),
+      };
+      queryClient.setQueriesData<Patient[]>({ queryKey: queryKeys.patients.all }, (old) =>
+        old ? old.map((p) => (p.id === updatedPatient.id ? updatedPatient : p)) : [updatedPatient]
+      );
+      if (
+        isSupabaseConfigured() &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activePatient.id)
+      ) {
+        const supabase = createClient();
+        void supabase
+          .from('patients')
+          .update({ gender: patientGender, updated_at: updatedPatient.updated_at })
+          .eq('id', activePatient.id)
+          .then(() => {});
+      }
     }
 
     // 3. Update local React Query caches and broadcast once persisted
@@ -1349,7 +1376,8 @@ function PrescribeContent() {
               Consultation · Token #{String(token).padStart(2, '0')}
             </h1>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Patient: <strong>{patientName}</strong> ({age}y · UHID: {uhid}) · Consultant: <strong>{doctor.full_name}</strong>
+              Patient: <strong>{patientName}</strong> ({age}y · {patientGender} · UHID: {uhid}) · Consultant:{' '}
+              <strong>{doctor.full_name}</strong>
               {uaid ? ` · In-Patient UAID: ${uaid} (Stay Day ${stayDayNumber || 1})` : ''}
             </p>
           </div>
@@ -1437,15 +1465,15 @@ function PrescribeContent() {
               Clinical Diagnosis & Assessment
             </h3>
             <div className="flex items-center gap-2 text-xs flex-wrap">
-              <span className="text-[var(--text-muted)] font-medium">Patient Gender:</span>
-              {(['Male', 'Female', 'Other'] as const).map((g) => {
+              <span className="text-[var(--text-muted)] font-medium">Sex / Gender:</span>
+              {PATIENT_GENDERS.map((g) => {
                 const isSelected = patientGender === g;
                 return (
                   <button
                     key={g}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setPatientGender(g)}
+                    onClick={() => setGenderOverride(g)}
                     className={clsx(
                       'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold transition-all border cursor-pointer',
                       isSelected

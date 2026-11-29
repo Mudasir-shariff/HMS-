@@ -520,7 +520,7 @@ export default function InPatientPage() {
                         <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
                           {/* Write IP Daily Prescription (Section 3.7) */}
                           <Link
-                            href={`/doctor/prescribe?patientId=${pat?.id}&name=${encodeURIComponent(pat?.name || '')}&uhid=${pat?.uhid}&age=${pat?.age}&doctorId=${doc?.id}&uaid=${adm.uaid}&day=${stay.billingDays}`}
+                            href={`/doctor/prescribe?patientId=${pat?.id}&name=${encodeURIComponent(pat?.name || '')}&uhid=${pat?.uhid}&age=${pat?.age}&gender=${encodeURIComponent(pat?.gender || '')}&doctorId=${doc?.id}&uaid=${adm.uaid}&day=${stay.billingDays}`}
                             className="w-full sm:w-auto"
                           >
                             <Button size="sm" variant="secondary" icon={<FileText size={13} />} className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]">
@@ -852,7 +852,8 @@ export default function InPatientPage() {
                         <div className="min-w-0 pr-2">
                           <p className="font-semibold text-sm leading-tight text-[var(--text-strong)]">{p.name}</p>
                           <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                            UHID: <span className="font-mono font-semibold">{p.uhid}</span> · {p.age}y · {p.phone}
+                            UHID: <span className="font-mono font-semibold">{p.uhid}</span> · {p.age}y
+                            {p.gender ? ` · ${p.gender}` : ''} · {p.phone}
                           </p>
                         </div>
                         {isSelected && <Check size={14} className="text-[var(--green-700)] shrink-0" />}

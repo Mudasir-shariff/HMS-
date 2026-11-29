@@ -1,22 +1,51 @@
 -- =============================================================================
 -- RADHAKRISHNA HOSPITAL MANAGEMENT SYSTEM
--- MASTER CONSOLIDATED DATABASE & REALTIME SETUP (SINGLE SOURCE OF TRUTH)
+-- SINGLE CONSOLIDATED DATABASE, INDEXES, REALTIME & ACCOUNT SCHEMA
 -- =============================================================================
 -- Paste and run this ENTIRE script in the Supabase SQL Editor.
--- It configures:
--- 1. All hospital tables with canonical UUID keys, versioning & soft deletes.
--- 2. Atomic sequences and advisory-locked RPCs for UHID & OPD tokens.
--- 3. Enables Supabase Realtime across all tables with REPLICA IDENTITY FULL.
--- 4. Grants full permissions to anon & authenticated (disables RLS blocks).
--- 5. Seeds default staff logins (Admin, Doctor, Receptionist),
---    essential drug inventory, hospital settings, wards, and beds.
+-- Safe and idempotent on both fresh and existing databases. It configures:
+--   1. Extensions & legacy pharmacy module cleanup.
+--   2. All active hospital tables, constraints, and safe column upgrades
+--      (including patients.gender and follow_up_reminders).
+--   3. Lock-free B-tree performance indexes across queues, patients, Rx & IP.
+--   4. Atomic sequences, advisory-locked token generator & registration RPC.
+--   5. RLS settings & grants compatible with Publishable and Secret API keys.
+--   6. Full Supabase Realtime publication + REPLICA IDENTITY FULL.
+--   7. Legacy demo data purge & single-login portal accounts
+--      (Receptionist: RKHOSPITAL | Doctor: Doctor@RK).
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- -----------------------------------------------------------------------------
--- 1. TABLES DEFINITION
+-- 1. LEGACY PHARMACY MODULE CLEANUP
+-- -----------------------------------------------------------------------------
+
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.dispensing_items;
+  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.dispensings;
+  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.drugs;
+EXCEPTION
+  WHEN undefined_object THEN NULL;
+  WHEN undefined_table THEN NULL;
+END $$;
+
+DROP FUNCTION IF EXISTS public.dispense_prescription_atomic(UUID, UUID, UUID, TEXT, JSONB);
+
+DROP INDEX IF EXISTS public.idx_drugs_name;
+DROP INDEX IF EXISTS public.idx_drugs_stock;
+DROP INDEX IF EXISTS public.idx_dispensings_rx_id;
+DROP INDEX IF EXISTS public.idx_dispensings_patient_id;
+DROP INDEX IF EXISTS public.idx_dispensings_created_at;
+
+DROP TABLE IF EXISTS public.dispensing_items CASCADE;
+DROP TABLE IF EXISTS public.dispensings CASCADE;
+DROP TABLE IF EXISTS public.drugs CASCADE;
+
+-- -----------------------------------------------------------------------------
+-- 2. TABLES DEFINITION & COLUMN UPGRADES
 -- -----------------------------------------------------------------------------
 
 -- Staff Profiles (Direct auth & role mapping)
@@ -38,7 +67,6 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Ensure all columns exist if table was previously created
 ALTER TABLE IF EXISTS public.user_profiles DROP CONSTRAINT IF EXISTS user_profiles_id_fkey;
 ALTER TABLE IF EXISTS public.user_profiles ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE IF EXISTS public.user_profiles ADD COLUMN IF NOT EXISTS password TEXT;
@@ -55,6 +83,9 @@ CREATE TABLE IF NOT EXISTS public.doctors (
   user_id             UUID NOT NULL,
   full_name           TEXT,
   specialization      TEXT,
+  qualification       TEXT,
+  reg_number          TEXT,
+  phone               TEXT,
   consultation_room   TEXT,
   consultation_fee    NUMERIC DEFAULT 500,
   opd_timings         TEXT,
@@ -68,6 +99,9 @@ CREATE TABLE IF NOT EXISTS public.doctors (
 ALTER TABLE IF EXISTS public.doctors DROP CONSTRAINT IF EXISTS doctors_user_id_fkey;
 ALTER TABLE IF EXISTS public.doctors DROP CONSTRAINT IF EXISTS doctors_id_fkey;
 ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS full_name TEXT;
+ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS qualification TEXT;
+ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS reg_number TEXT;
+ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS consultation_fee NUMERIC DEFAULT 500;
 ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS opd_timings TEXT;
 ALTER TABLE IF EXISTS public.doctors ADD COLUMN IF NOT EXISTS version INT DEFAULT 1;
@@ -79,6 +113,7 @@ CREATE TABLE IF NOT EXISTS public.patients (
   uhid                TEXT NOT NULL UNIQUE,
   name                TEXT NOT NULL,
   age                 INT NOT NULL,
+  gender              TEXT CHECK (gender IS NULL OR gender IN ('Male', 'Female', 'Other')),
   phone               TEXT NOT NULL,
   blood_group         TEXT,
   has_bp              BOOLEAN DEFAULT FALSE,
@@ -90,8 +125,23 @@ CREATE TABLE IF NOT EXISTS public.patients (
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE IF EXISTS public.patients ADD COLUMN IF NOT EXISTS gender TEXT;
 ALTER TABLE IF EXISTS public.patients ADD COLUMN IF NOT EXISTS version INT DEFAULT 1;
 ALTER TABLE IF EXISTS public.patients ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'patients_gender_check'
+      AND conrelid = 'public.patients'::regclass
+  ) THEN
+    ALTER TABLE public.patients
+      ADD CONSTRAINT patients_gender_check
+      CHECK (gender IS NULL OR gender IN ('Male', 'Female', 'Other'));
+  END IF;
+END $$;
 
 -- OPD Visits & Doctor Consultation Queue
 CREATE TABLE IF NOT EXISTS public.visits (
@@ -100,7 +150,7 @@ CREATE TABLE IF NOT EXISTS public.visits (
   patient_id          UUID NOT NULL,
   doctor_id           UUID,
   token_number        INT NOT NULL DEFAULT 1,
-  status              TEXT NOT NULL DEFAULT 'waiting', -- waiting, in_consultation, prescribed, dispensed, completed
+  status              TEXT NOT NULL DEFAULT 'waiting', -- waiting, in_consultation, completed
   follow_up_date      DATE,
   instructions        TEXT,
   version             INT DEFAULT 1,
@@ -198,15 +248,33 @@ CREATE TABLE IF NOT EXISTS public.admissions (
   patient_id              UUID NOT NULL,
   doctor_id               UUID,
   bed_id                  UUID,
+  diagnosis               TEXT,
+  has_bp                  BOOLEAN DEFAULT FALSE,
+  has_sugar               BOOLEAN DEFAULT FALSE,
+  other_conditions        TEXT,
   admitted_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   discharged_at           TIMESTAMPTZ,
   status                  TEXT NOT NULL DEFAULT 'admitted',
   provisional_diagnosis   TEXT,
+  hours_per_day           INT DEFAULT 18,
+  total_bed_charges       NUMERIC DEFAULT 0,
+  total_pharmacy_charges  NUMERIC DEFAULT 0,
+  total_lab_charges       NUMERIC DEFAULT 0,
+  version                 INT DEFAULT 1,
   deleted_at              TIMESTAMPTZ,
   created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS diagnosis TEXT;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS has_bp BOOLEAN DEFAULT FALSE;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS has_sugar BOOLEAN DEFAULT FALSE;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS other_conditions TEXT;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS hours_per_day INT DEFAULT 18;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS total_bed_charges NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS total_pharmacy_charges NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS total_lab_charges NUMERIC DEFAULT 0;
+ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS version INT DEFAULT 1;
 ALTER TABLE IF EXISTS public.admissions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 
 -- Hospital Settings
@@ -263,8 +331,56 @@ CREATE TABLE IF NOT EXISTS public.follow_up_reminders (
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+DO $$
+BEGIN
+  ALTER TABLE public.hospital_settings ADD PRIMARY KEY (id);
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.wards ADD PRIMARY KEY (id);
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+  ALTER TABLE public.beds ADD PRIMARY KEY (id);
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
+
 -- -----------------------------------------------------------------------------
--- 2. SEQUENCES & CONCURRENCY-SAFE GENERATORS
+-- 3. LOCK-FREE PERFORMANCE INDEXES
+-- -----------------------------------------------------------------------------
+
+-- Visits Queue & Status Lookups
+CREATE INDEX IF NOT EXISTS idx_visits_status_token ON public.visits (status, token_number);
+CREATE INDEX IF NOT EXISTS idx_visits_doctor_status ON public.visits (doctor_id, status);
+CREATE INDEX IF NOT EXISTS idx_visits_patient_id ON public.visits (patient_id);
+CREATE INDEX IF NOT EXISTS idx_visits_created_at ON public.visits (created_at DESC);
+
+-- Prescriptions & Prescription Items
+CREATE INDEX IF NOT EXISTS idx_prescriptions_visit_id ON public.prescriptions (visit_id);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_patient_id ON public.prescriptions (patient_id);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_doctor_id ON public.prescriptions (doctor_id);
+CREATE INDEX IF NOT EXISTS idx_prescriptions_created_at ON public.prescriptions (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_prescription_items_rx_id ON public.prescription_items (prescription_id);
+CREATE INDEX IF NOT EXISTS idx_prescription_items_drug_id ON public.prescription_items (drug_id);
+
+-- Patients Rapid Lookups
+CREATE INDEX IF NOT EXISTS idx_patients_uhid ON public.patients (uhid);
+CREATE INDEX IF NOT EXISTS idx_patients_phone ON public.patients (phone);
+CREATE INDEX IF NOT EXISTS idx_patients_name ON public.patients (name);
+
+-- IP Beds, Admissions & Follow-Up Reminders
+CREATE INDEX IF NOT EXISTS idx_beds_ward_id ON public.beds (ward_id);
+CREATE INDEX IF NOT EXISTS idx_admissions_status ON public.admissions (status, admitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admissions_patient_id ON public.admissions (patient_id);
+CREATE INDEX IF NOT EXISTS idx_follow_up_reminders_status ON public.follow_up_reminders (status, updated_at DESC);
+
+-- -----------------------------------------------------------------------------
+-- 4. SEQUENCES & CONCURRENCY-SAFE GENERATORS
 -- -----------------------------------------------------------------------------
 
 CREATE SEQUENCE IF NOT EXISTS public.uhid_seq START WITH 1001;
@@ -305,10 +421,17 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 3. ATOMIC RPC TRANSACTIONS
+-- 5. ATOMIC RPC TRANSACTIONS
 -- -----------------------------------------------------------------------------
 
--- Atomic Patient Registration & OPD Token Generation
+DROP FUNCTION IF EXISTS public.register_patient_and_visit_atomic(
+  TEXT, INT, TEXT, UUID, TEXT, BOOLEAN, BOOLEAN, TEXT, TEXT
+);
+
+DROP FUNCTION IF EXISTS public.register_patient_and_visit_atomic(
+  TEXT, INT, TEXT, UUID, TEXT, BOOLEAN, BOOLEAN, TEXT, TEXT, BOOLEAN
+);
+
 CREATE OR REPLACE FUNCTION public.register_patient_and_visit_atomic(
   p_name TEXT,
   p_age INT,
@@ -319,7 +442,8 @@ CREATE OR REPLACE FUNCTION public.register_patient_and_visit_atomic(
   p_has_sugar BOOLEAN DEFAULT FALSE,
   p_other_conditions TEXT DEFAULT NULL,
   p_uhid TEXT DEFAULT NULL,
-  p_force_new BOOLEAN DEFAULT FALSE
+  p_force_new BOOLEAN DEFAULT FALSE,
+  p_gender TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -333,6 +457,7 @@ DECLARE
   v_token_number INT;
   v_patient_id UUID := NULL;
   v_visit_id UUID;
+  v_clean_gender TEXT := NULLIF(TRIM(p_gender), '');
 BEGIN
   IF p_uhid IS NOT NULL AND p_uhid != '' AND NOT COALESCE(p_force_new, FALSE) THEN
     SELECT * INTO v_patient FROM public.patients WHERE uhid = UPPER(TRIM(p_uhid)) AND deleted_at IS NULL LIMIT 1 FOR UPDATE;
@@ -354,6 +479,7 @@ BEGIN
     UPDATE public.patients
     SET name = TRIM(p_name),
         age = p_age,
+        gender = COALESCE(v_clean_gender, gender),
         blood_group = COALESCE(p_blood_group, blood_group),
         has_bp = p_has_bp,
         has_sugar = p_has_sugar,
@@ -366,9 +492,9 @@ BEGIN
     v_patient_id := gen_random_uuid();
 
     INSERT INTO public.patients (
-      id, uhid, name, age, phone, blood_group, has_bp, has_sugar, other_conditions, version, created_at, updated_at
+      id, uhid, name, age, gender, phone, blood_group, has_bp, has_sugar, other_conditions, version, created_at, updated_at
     ) VALUES (
-      v_patient_id, v_uhid, TRIM(p_name), p_age, TRIM(p_phone), p_blood_group, p_has_bp, p_has_sugar, p_other_conditions, 1, NOW(), NOW()
+      v_patient_id, v_uhid, TRIM(p_name), p_age, v_clean_gender, TRIM(p_phone), p_blood_group, p_has_bp, p_has_sugar, p_other_conditions, 1, NOW(), NOW()
     ) RETURNING * INTO v_patient;
   END IF;
 
@@ -390,59 +516,86 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 4. DISABLE ROW LEVEL SECURITY (RLS) FOR CROSS-DEVICE ANONYMOUS ACCESS
+-- 6. DISABLE ROW LEVEL SECURITY (RLS) & GRANT ACCESS (PUBLISHABLE & SECRET KEYS)
 -- -----------------------------------------------------------------------------
--- In this deployment, staff authenticate via internal hospital credentials
--- using the public anon client. Disabling RLS ensures:
--- 1) SELECT queries never return empty arrays.
--- 2) Supabase Realtime sends postgres_changes broadcasts to all connected devices.
+-- Publishable keys (`sb_publishable_...`) authenticate as `anon` (or `authenticated`).
+-- Secret keys (`sb_secret_...`) authenticate as `service_role`.
 
-ALTER TABLE public.user_profiles      DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.doctors            DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.patients           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.visits             DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.prescriptions      DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.prescription_items DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.lab_test_orders    DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.wards              DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.beds               DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.admissions         DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hospital_settings    DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_logs           DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.follow_up_reminders  DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_profiles       DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.doctors             DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.patients            DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.visits              DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.prescriptions       DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.prescription_items  DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lab_test_orders     DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wards               DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.beds                DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admissions          DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hospital_settings   DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs          DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.follow_up_reminders DISABLE ROW LEVEL SECURITY;
 
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
 
 -- -----------------------------------------------------------------------------
--- 5. REALTIME PUBLICATION & REPLICA IDENTITY FULL
+-- 7. REALTIME PUBLICATION & REPLICA IDENTITY FULL
 -- -----------------------------------------------------------------------------
 
-
 DO $$
+DECLARE
+  v_table TEXT;
+  v_tables TEXT[] := ARRAY[
+    'visits',
+    'patients',
+    'prescriptions',
+    'prescription_items',
+    'lab_test_orders',
+    'user_profiles',
+    'doctors',
+    'wards',
+    'beds',
+    'admissions',
+    'hospital_settings',
+    'follow_up_reminders'
+  ];
 BEGIN
-  ALTER TABLE public.hospital_settings ADD PRIMARY KEY (id);
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    FOREACH v_table IN ARRAY v_tables LOOP
+      BEGIN
+        EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', v_table);
+      EXCEPTION
+        WHEN duplicate_object THEN NULL;
+      END;
+    END LOOP;
+  END IF;
 
-DO $$
-BEGIN
-  ALTER TABLE public.wards ADD PRIMARY KEY (id);
-EXCEPTION WHEN OTHERS THEN NULL;
-END $$;
-
-DO $$
-BEGIN
-  ALTER TABLE public.beds ADD PRIMARY KEY (id);
-EXCEPTION WHEN OTHERS THEN NULL;
+  FOREACH v_table IN ARRAY v_tables LOOP
+    EXECUTE format('ALTER TABLE public.%I REPLICA IDENTITY FULL', v_table);
+  END LOOP;
 END $$;
 
 -- -----------------------------------------------------------------------------
--- 7. PURGE LEGACY TEST DATA & VERIFY CLEAN PRODUCTION SCHEMA
+-- 8. LEGACY DATA CLEANUP & PORTAL ACCOUNT SEEDS
 -- -----------------------------------------------------------------------------
 
--- Delete any legacy demo / test staff accounts
+-- Migrate legacy pharmacy visit statuses to completed
+UPDATE public.visits
+SET status = 'completed', updated_at = NOW()
+WHERE status IN ('prescribed', 'dispensed');
+
+-- Remove legacy pharmacist role accounts
+DELETE FROM public.user_profiles WHERE role = 'pharmacist';
+DO $$
+BEGIN
+  IF to_regclass('public.users') IS NOT NULL THEN
+    EXECUTE 'DELETE FROM public.users WHERE role = ''pharmacist''';
+  END IF;
+END $$;
+
+-- Delete legacy demo / test staff accounts
 DELETE FROM public.user_profiles WHERE email IN (
   'admin@hospital.local',
   'doctor@hospital.local',
@@ -455,7 +608,7 @@ DELETE FROM public.user_profiles WHERE email IN (
   '44444444-4444-4444-a444-444444444444'
 );
 
--- Delete any legacy demo doctors
+-- Delete legacy demo doctors
 DELETE FROM public.doctors WHERE full_name IN (
   'Dr. Ramesh Gupta',
   'Dr. Priya Sharma'
@@ -464,7 +617,7 @@ DELETE FROM public.doctors WHERE full_name IN (
   '33333333-3333-4333-a333-333333333333'
 );
 
--- Delete any legacy demo beds & wards
+-- Delete legacy demo beds & wards
 DELETE FROM public.beds WHERE id IN (
   'b0000001-0000-0000-0000-000000000001',
   'b0000002-0000-0000-0000-000000000001',
@@ -484,7 +637,7 @@ DELETE FROM public.wards WHERE id IN (
   'e0000003-0000-0000-0000-000000000003'
 );
 
--- Seed standard Single Login hospital portal accounts (Receptionist & Doctor)
+-- Seed standard Single-Login Hospital Portal Accounts (Receptionist & Doctor)
 INSERT INTO public.user_profiles (
   id, email, password, full_name, role, is_active, consultation_fee, created_at, updated_at
 ) VALUES (
@@ -527,6 +680,7 @@ INSERT INTO public.user_profiles (
   full_name = EXCLUDED.full_name,
   role = EXCLUDED.role,
   specialization = EXCLUDED.specialization,
+  consultation_room = COALESCE(public.user_profiles.consultation_room, EXCLUDED.consultation_room),
   is_active = TRUE,
   deleted_at = NULL,
   updated_at = NOW();
@@ -552,7 +706,7 @@ INSERT INTO public.doctors (
   deleted_at = NULL,
   updated_at = NOW();
 
+NOTIFY pgrst, 'reload schema';
+
 -- Verification
-SELECT 'RADHAKRISHNA HOSPITAL: Clean Production Schema Active' AS result;
-
-
+SELECT 'RADHAKRISHNA HOSPITAL: Single Consolidated Schema Active' AS result;

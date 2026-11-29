@@ -2,11 +2,12 @@ import { createClient } from '@/lib/supabase/client';
 import { getQueryClient } from '@/lib/query/provider';
 import { queryKeys } from '@/lib/query/keys';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
-import type { FollowUpReminder, FollowUpReminderStatus, Patient, Visit } from '@/lib/types/database';
+import type { FollowUpReminder, FollowUpReminderStatus, Patient, PatientGender, Visit } from '@/lib/types/database';
 
 export interface RegisterPatientParams {
   name: string;
   age: number;
+  gender?: PatientGender;
   phone: string;
   doctorId: string;
   bloodGroup?: string;
@@ -16,6 +17,11 @@ export interface RegisterPatientParams {
   uhid?: string;
   /** When true (e.g. new family member sharing a phone), never match/overwrite an existing patient record */
   forceNewPatient?: boolean;
+}
+
+function isMissingGenderColumnError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return err.code === 'PGRST204' || String(err.message || '').toLowerCase().includes('gender');
 }
 
 async function withTimeout<T>(promise: PromiseLike<T>, ms = 3500): Promise<T | null> {
@@ -66,6 +72,7 @@ export async function registerPatientAndVisitAtomic(
       p_other_conditions: params.otherConditions || null,
       p_uhid: params.forceNewPatient ? null : params.uhid || null,
       p_force_new: Boolean(params.forceNewPatient),
+      p_gender: params.gender || null,
     }),
     3500
   );
@@ -94,21 +101,38 @@ export async function registerPatientAndVisitAtomic(
     }
 
     if (patient) {
-      const { data: updated, error: uErr } = await supabase
+      const baseUpdate = {
+        name: params.name.trim(),
+        age: params.age,
+        blood_group: params.bloodGroup || patient.blood_group,
+        has_bp: Boolean(params.hasBP),
+        has_sugar: Boolean(params.hasSugar),
+        other_conditions: params.otherConditions || patient.other_conditions,
+        updated_at: new Date().toISOString(),
+      };
+      const nextGender = params.gender || patient.gender || null;
+      let { data: updated, error: uErr } = await supabase
         .from('patients')
-        .update({
-          name: params.name.trim(),
-          age: params.age,
-          blood_group: params.bloodGroup || patient.blood_group,
-          has_bp: Boolean(params.hasBP),
-          has_sugar: Boolean(params.hasSugar),
-          other_conditions: params.otherConditions || patient.other_conditions,
-          updated_at: new Date().toISOString(),
-        })
+        .update({ ...baseUpdate, gender: nextGender })
         .eq('id', patient.id)
         .select()
         .single();
-      if (!uErr && updated) patient = updated as Patient;
+      if (uErr && isMissingGenderColumnError(uErr)) {
+        const retry = await supabase
+          .from('patients')
+          .update(baseUpdate)
+          .eq('id', patient.id)
+          .select()
+          .single();
+        updated = retry.data;
+        uErr = retry.error;
+      }
+      if (!uErr && updated) {
+        patient = {
+          ...(updated as Patient),
+          gender: (updated as Patient).gender || params.gender || patient.gender,
+        };
+      }
     } else {
       let generatedUhid = !params.forceNewPatient ? cleanUhid : undefined;
       if (!generatedUhid) {
@@ -122,27 +146,40 @@ export async function registerPatientAndVisitAtomic(
         }
       }
       const newId = crypto.randomUUID();
-      const { data: created, error: cErr } = await supabase
+      const baseInsert = {
+        id: newId,
+        uhid: generatedUhid,
+        name: params.name.trim(),
+        age: params.age,
+        phone: cleanPhone,
+        blood_group: params.bloodGroup || null,
+        has_bp: Boolean(params.hasBP),
+        has_sugar: Boolean(params.hasSugar),
+        other_conditions: params.otherConditions || null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      let { data: created, error: cErr } = await supabase
         .from('patients')
-        .insert({
-          id: newId,
-          uhid: generatedUhid,
-          name: params.name.trim(),
-          age: params.age,
-          phone: cleanPhone,
-          blood_group: params.bloodGroup || null,
-          has_bp: Boolean(params.hasBP),
-          has_sugar: Boolean(params.hasSugar),
-          other_conditions: params.otherConditions || null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        })
+        .insert({ ...baseInsert, gender: params.gender || null })
         .select()
         .single();
+      if (cErr && isMissingGenderColumnError(cErr)) {
+        const retry = await supabase
+          .from('patients')
+          .insert(baseInsert)
+          .select()
+          .single();
+        created = retry.data;
+        cErr = retry.error;
+      }
       if (cErr || !created) {
         throw new Error(cErr?.message || error?.message || 'Failed to save patient');
       }
-      patient = created as Patient;
+      patient = {
+        ...(created as Patient),
+        gender: (created as Patient).gender || params.gender,
+      };
     }
 
     // 2. Compute next token for doctor today
@@ -200,7 +237,11 @@ export async function registerPatientAndVisitAtomic(
     return { patient, visit };
   }
 
-  const patient = data.patient as Patient;
+  const rawPatient = data.patient as Patient;
+  const patient: Patient = {
+    ...rawPatient,
+    gender: rawPatient.gender || params.gender,
+  };
   const visit = data.visit as Visit;
 
   // Direct cache update for instant UI response (<1s)

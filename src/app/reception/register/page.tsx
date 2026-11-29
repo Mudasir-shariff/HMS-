@@ -21,9 +21,9 @@ import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
 import { fetchPatients } from '@/lib/api';
 import { registerPatientAndVisitAtomic } from '@/lib/api/mutations';
-import { isValidIndianPhone, cleanIndianPhone } from '@/lib/utils/validation';
+import { isValidIndianPhone, cleanIndianPhone, PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
-import type { Patient, Visit } from '@/lib/types/database';
+import type { Patient, PatientGender, Visit } from '@/lib/types/database';
 
 const BLOOD_GROUPS = [
   { value: 'A+', label: 'A+' },
@@ -39,6 +39,7 @@ const BLOOD_GROUPS = [
 interface FormState {
   name: string;
   age: string;
+  gender: PatientGender | '';
   phone: string;
   uhidLookup: string;
   bloodGroup: string;
@@ -66,6 +67,7 @@ export default function RegisterPatientPage() {
   const [form, setForm] = useState<FormState>({
     name: '',
     age: '',
+    gender: '',
     phone: '',
     uhidLookup: '',
     bloodGroup: '',
@@ -91,6 +93,7 @@ export default function RegisterPatientPage() {
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const ageInputRef = useRef<HTMLInputElement>(null);
+  const genderFirstBtnRef = useRef<HTMLButtonElement>(null);
   const doctorSelectRef = useRef<HTMLSelectElement>(null);
   const lookupSeqRef = useRef(0);
   const patientsRef = useRef<Patient[]>(patients);
@@ -106,6 +109,7 @@ export default function RegisterPatientPage() {
       ...prev,
       name: patient.name,
       age: String(patient.age),
+      gender: normalizePatientGender(patient.gender) || '',
       phone: cleanIndianPhone(patient.phone) || prev.phone,
       uhidLookup: patient.uhid,
       bloodGroup: patient.blood_group || '',
@@ -118,6 +122,7 @@ export default function RegisterPatientPage() {
       const next = { ...e };
       delete next.name;
       delete next.age;
+      delete next.gender;
       delete next.phone;
       return next;
     });
@@ -131,6 +136,7 @@ export default function RegisterPatientPage() {
       ...prev,
       name: '',
       age: '',
+      gender: '',
       uhidLookup: '',
       bloodGroup: '',
       hasBP: false,
@@ -275,6 +281,9 @@ export default function RegisterPatientPage() {
     if (!form.age || isNaN(Number(form.age)) || Number(form.age) < 0 || Number(form.age) > 120) {
       errs.age = 'Enter a valid age between 0 and 120.';
     }
+    if (!form.gender) {
+      errs.gender = 'Please select sex / gender.';
+    }
     if (!form.doctorId) {
       errs.doctorId = 'Please select a consultant doctor.';
     }
@@ -286,6 +295,7 @@ export default function RegisterPatientPage() {
       if (errs.phone) phoneInputRef.current?.focus();
       else if (errs.name) nameInputRef.current?.focus();
       else if (errs.age) ageInputRef.current?.focus();
+      else if (errs.gender) genderFirstBtnRef.current?.focus();
       else if (errs.doctorId) doctorSelectRef.current?.focus();
       return false;
     }
@@ -304,6 +314,7 @@ export default function RegisterPatientPage() {
       const res = await registerPatientAndVisitAtomic({
         name: form.name.trim(),
         age: Number(form.age),
+        gender: form.gender || undefined,
         phone: cleanedPhone,
         doctorId: form.doctorId,
         bloodGroup: form.bloodGroup || undefined,
@@ -326,6 +337,7 @@ export default function RegisterPatientPage() {
           name: res.patient.name,
           phone: cleanedPhone,
           age: res.patient.age,
+          gender: res.patient.gender || form.gender || null,
           token: res.visit.token_number,
         },
       });
@@ -407,9 +419,11 @@ export default function RegisterPatientPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[var(--text-body)]">
                   <div>
-                    <span className="text-[var(--text-muted)]">Age / Phone: </span>
+                    <span className="text-[var(--text-muted)]">Age / Sex / Phone: </span>
                     <span className="font-semibold text-[var(--text-strong)]">
-                      {createdResult.patient.age}y · {createdResult.patient.phone}
+                      {createdResult.patient.age}y
+                      {createdResult.patient.gender ? ` · ${createdResult.patient.gender}` : ''} ·{' '}
+                      {createdResult.patient.phone}
                     </span>
                   </div>
                   <div>
@@ -448,6 +462,7 @@ export default function RegisterPatientPage() {
                     setForm({
                       name: '',
                       age: '',
+                      gender: '',
                       phone: '',
                       uhidLookup: '',
                       bloodGroup: '',
@@ -513,7 +528,11 @@ export default function RegisterPatientPage() {
 
           <div className="text-left text-[10px] space-y-1 border-b border-dashed border-black pb-2 mb-2">
             <div><strong>Patient:</strong> {createdResult.patient.name}</div>
-            <div><strong>Age / Blood:</strong> {createdResult.patient.age}Y · {createdResult.patient.blood_group || '—'}</div>
+            <div>
+              <strong>Age / Sex / Blood:</strong> {createdResult.patient.age}Y
+              {createdResult.patient.gender ? ` / ${createdResult.patient.gender}` : ''} ·{' '}
+              {createdResult.patient.blood_group || '—'}
+            </div>
             <div><strong>UHID:</strong> <span className="font-mono">{createdResult.patient.uhid}</span></div>
             <div><strong>Phone:</strong> {createdResult.patient.phone}</div>
             <div><strong>Consultant:</strong> {doctorName}</div>
@@ -608,7 +627,7 @@ export default function RegisterPatientPage() {
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[var(--text-strong)] truncate">{p.name}</p>
                     <p className="text-[11px] text-[var(--text-muted)]">
-                      {p.age} yrs {p.blood_group ? `· ${p.blood_group}` : ''}
+                      {p.age} yrs{p.gender ? ` · ${p.gender}` : ''}{p.blood_group ? ` · ${p.blood_group}` : ''}
                     </p>
                   </div>
                   <span className="shrink-0 px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-[var(--bg-tile)] border border-[var(--line-soft)] text-[var(--green-800)]">
@@ -702,6 +721,45 @@ export default function RegisterPatientPage() {
                   onChange={(e) => update('age', e.target.value)}
                   error={errors.age}
                 />
+
+                <div className="flex flex-col gap-1.5 w-full">
+                  <span id="reg-gender-label" className="text-xs font-medium text-[var(--text-strong)]">
+                    Sex / Gender *
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby="reg-gender-label"
+                    aria-describedby={errors.gender ? 'reg-gender-error' : undefined}
+                    className="grid grid-cols-3 gap-2"
+                  >
+                    {PATIENT_GENDERS.map((g, idx) => {
+                      const isSelected = form.gender === g;
+                      return (
+                        <button
+                          key={g}
+                          ref={idx === 0 ? genderFirstBtnRef : undefined}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => update('gender', g)}
+                          className={`min-h-[44px] px-2 rounded-[var(--r-control)] text-xs font-semibold border transition-all cursor-pointer ${
+                            isSelected
+                              ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-xs ring-2 ring-[var(--green-900)]/20'
+                              : errors.gender
+                              ? 'bg-white border-[var(--danger)] text-[var(--text-strong)] hover:bg-[var(--bg-tile)]'
+                              : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)] hover:text-[var(--text-strong)]'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {errors.gender && (
+                    <span id="reg-gender-error" role="alert" className="text-[11px] font-medium text-[var(--danger)]">
+                      {errors.gender}
+                    </span>
+                  )}
+                </div>
 
                 <Select
                   label="Blood Group (Optional)"

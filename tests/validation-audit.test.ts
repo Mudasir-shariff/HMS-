@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { cleanIndianPhone, isValidIndianPhone, formatPhoneDisplay, isValidEmail } from '../src/lib/utils/validation';
+import {
+  cleanIndianPhone,
+  isValidIndianPhone,
+  formatPhoneDisplay,
+  isValidEmail,
+  PATIENT_GENDERS,
+  normalizePatientGender,
+} from '../src/lib/utils/validation';
 import { recordAuditLog } from '../src/lib/audit/logger';
 
 describe('Indian Phone Validation & Sanitization', () => {
@@ -77,5 +84,20 @@ describe('Audit Logging System', () => {
     expect(log.user_role).toBe('doctor');
     expect(log.details).toBe('Consultant signed into OPD terminal');
     expect(log.created_at).toBeDefined();
+  });
+});
+
+describe('Patient Sex / Gender Normalization', () => {
+  it('normalizes canonical values and shorthand codes', () => {
+    expect(PATIENT_GENDERS).toEqual(['Male', 'Female', 'Other']);
+    expect(normalizePatientGender('male')).toBe('Male');
+    expect(normalizePatientGender(' M ')).toBe('Male');
+    expect(normalizePatientGender('FEMALE')).toBe('Female');
+    expect(normalizePatientGender('f')).toBe('Female');
+    expect(normalizePatientGender('other')).toBe('Other');
+    expect(normalizePatientGender('o')).toBe('Other');
+    expect(normalizePatientGender('')).toBeUndefined();
+    expect(normalizePatientGender('unknown')).toBeUndefined();
+    expect(normalizePatientGender(null)).toBeUndefined();
   });
 });

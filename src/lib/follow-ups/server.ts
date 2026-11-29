@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createServerClient } from '@supabase/ssr';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { getSupabasePublicKey, getSupabaseServerKey, getSupabaseUrl } from '../supabase/config';
 import type { FollowUpReminder, FollowUpReminderStatus, UserRole } from '@/lib/types/database';
 
 export const FOLLOW_UP_STATUS_VALUES = [
@@ -43,13 +44,10 @@ function isMissingRelationError(err: { code?: string; message?: string } | null 
 }
 
 export function getServerSupabase(): SupabaseClient | null {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = getSupabaseUrl();
+  const key = getSupabaseServerKey();
 
-  if (!url || !key || url === 'your-supabase-url' || url.includes('placeholder')) {
+  if (!url || !key) {
     return null;
   }
 
@@ -96,19 +94,17 @@ export async function authenticateStaffRequest(
     };
   }
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey =
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const url = getSupabaseUrl();
+  const publicKey = getSupabasePublicKey();
 
-  if (url && anonKey && url !== 'your-supabase-url') {
+  if (url && publicKey) {
     try {
-      const ssr = createServerClient(url, anonKey, {
+      const ssr = createServerClient(url, publicKey, {
         cookies: {
           getAll() {
             return request.cookies.getAll();
           },
-          setAll() {},
+          setAll() { },
         },
       });
       const {

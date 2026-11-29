@@ -47,6 +47,22 @@ export function formatPhoneDisplay(phone?: string | null): string {
   return cleaned.slice(0, 10) || phone.trim();
 }
 
+import type { PatientGender } from '@/lib/types/database';
+
+export const PATIENT_GENDERS: readonly PatientGender[] = ['Male', 'Female', 'Other'] as const;
+
+/**
+ * Normalizes sex / gender inputs (including shorthand M/F/O) to canonical values.
+ */
+export function normalizePatientGender(raw?: string | null): PatientGender | undefined {
+  if (!raw) return undefined;
+  const clean = raw.trim().toLowerCase();
+  if (clean === 'male' || clean === 'm') return 'Male';
+  if (clean === 'female' || clean === 'f') return 'Female';
+  if (clean === 'other' || clean === 'o') return 'Other';
+  return undefined;
+}
+
 /**
  * Validates email addresses against standard RFC-compliant patterns.
  */

@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import { canAccess, ROLE_HOME } from '@/lib/auth/roles';
+import { getSupabasePublicKey, getSupabaseUrl } from '@/lib/supabase/config';
 import type { UserRole } from '@/lib/types/database';
 
 const PUBLIC_PATHS = [
@@ -28,18 +29,16 @@ export async function proxy(request: NextRequest) {
   }
 
   // 2. If Supabase credentials are provided, use Supabase SSR session
-  if (
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'your-supabase-url'
-  ) {
+  const supabaseUrl = getSupabaseUrl();
+  const supabaseKey = getSupabasePublicKey();
+  if (supabaseUrl && supabaseKey) {
     const response = NextResponse.next({
       request: { headers: request.headers },
     });
 
     const supabase = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      supabaseUrl,
+      supabaseKey,
       {
         cookies: {
           getAll() {

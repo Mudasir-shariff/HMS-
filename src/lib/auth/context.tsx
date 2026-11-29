@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { isSupabaseConfigured } from '@/lib/supabase/config';
 import { isSingleLoginAccountId } from '@/lib/auth/roles';
 import type { UserRole, UserAccount } from '@/lib/types/database';
 
@@ -35,14 +36,6 @@ const AuthContext = createContext<AuthContextValue>({
 function isValidUUID(id?: string | null): boolean {
   if (!id) return false;
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-}
-
-function isSupabaseConfigured(): boolean {
-  return !!(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-    (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'your-supabase-url'
-  );
 }
 
 // ── Cookie Session Persistence (Survives browser reloads and navigation) ──

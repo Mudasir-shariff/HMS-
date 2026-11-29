@@ -51,7 +51,7 @@ import {
 } from '@/lib/supabase/sync';
 import { useAuth } from '@/lib/auth/context';
 import { getYearMonth, formatMonthName, isOlderThanDays } from '@/lib/utils/date';
-import { isValidEmail, isValidIndianPhone, cleanIndianPhone, formatPhoneDisplay } from '@/lib/utils/validation';
+import { isValidEmail, isValidIndianPhone, cleanIndianPhone, formatPhoneDisplay, PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
 import type { Patient, Visit, Prescription, UserRole } from '@/lib/types/database';
 import { clsx } from 'clsx';
@@ -962,7 +962,9 @@ export default function AdminPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-sm font-semibold text-[var(--text-strong)] leading-tight">{p.name}</span>
-                        <span className="text-xs text-[var(--text-muted)] tabular-nums">{p.age} years</span>
+                        <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                          {p.age} years{p.gender ? ` · ${p.gender}` : ''}
+                        </span>
                         {p.has_bp && <StatusPill variant="warning" label="BP" />}
                         {p.has_sugar && <StatusPill variant="info" label="Diabetes" />}
                       </div>
@@ -1579,7 +1581,7 @@ export default function AdminPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label htmlFor="admin-patient-age" className="text-[var(--text-muted)] block mb-1">
                   Age
@@ -1593,6 +1595,29 @@ export default function AdminPage() {
                   className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
                   required
                 />
+              </div>
+              <div>
+                <label htmlFor="admin-patient-gender" className="text-[var(--text-muted)] block mb-1">
+                  Sex / Gender
+                </label>
+                <select
+                  id="admin-patient-gender"
+                  value={editingPatient.gender || ''}
+                  onChange={(e) =>
+                    setEditingPatient({
+                      ...editingPatient,
+                      gender: normalizePatientGender(e.target.value),
+                    })
+                  }
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs bg-white"
+                >
+                  <option value="">Not specified</option>
+                  {PATIENT_GENDERS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
                 <label htmlFor="admin-patient-phone" className="text-[var(--text-muted)] block mb-1">

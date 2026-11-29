@@ -185,6 +185,7 @@ export default function ReceptionPage() {
           patientUhid: patient?.uhid || '—',
           patientPhone: patient?.phone || '—',
           patientAge: patient?.age || 0,
+          patientGender: patient?.gender,
           hasBP: patient?.has_bp || false,
           hasSugar: patient?.has_sugar || false,
           doctorName: doc?.full_name || 'Dr. Assigned',
@@ -267,6 +268,7 @@ export default function ReceptionPage() {
           patientUhid: patient?.uhid || '—',
           patientPhone: patient?.phone || '—',
           patientAge: patient?.age || 0,
+          patientGender: patient?.gender,
           bloodGroup: patient?.blood_group,
           hasBP: patient?.has_bp || false,
           hasSugar: patient?.has_sugar || false,
@@ -1190,7 +1192,9 @@ export default function ReceptionPage() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-sm font-semibold text-[var(--text-strong)] leading-tight">{item.patientName}</span>
-                            <span className="text-xs text-[var(--text-muted)] tabular-nums">{item.patientAge} yrs</span>
+                            <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                              {item.patientAge} yrs{item.patientGender ? ` · ${item.patientGender}` : ''}
+                            </span>
                             {item.hasBP && <StatusPill variant="warning" label="BP" />}
                             {item.hasSugar && <StatusPill variant="info" label="Sugar" />}
                           </div>
@@ -1605,7 +1609,8 @@ export default function ReceptionPage() {
                               {item.patientName}
                             </span>
                             <span className="text-xs text-[var(--text-muted)] tabular-nums">
-                              {item.patientAge} yrs {item.bloodGroup ? `· ${item.bloodGroup}` : ''}
+                              {item.patientAge} yrs{item.patientGender ? ` · ${item.patientGender}` : ''}
+                              {item.bloodGroup ? ` · ${item.bloodGroup}` : ''}
                             </span>
                             {item.hasBP && <StatusPill variant="warning" label="BP" />}
                             {item.hasSugar && <StatusPill variant="info" label="Sugar" />}

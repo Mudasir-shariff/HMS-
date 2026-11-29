@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { checkRateLimit } from '@/lib/security/rate-limit';
 import { verifyFixedHospitalAccount } from '@/lib/auth/server-accounts';
 import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
+import { getSupabaseServerKey, getSupabaseUrl } from '@/lib/supabase/config';
 import type { UserRole } from '@/lib/types/database';
 
 const LoginSchema = z.object({
@@ -14,13 +15,10 @@ const LoginSchema = z.object({
 const COOKIE_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
 function getServerSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = getSupabaseUrl();
+  const key = getSupabaseServerKey();
 
-  if (!url || !key || url === 'your-supabase-url' || url.includes('placeholder')) {
+  if (!url || !key) {
     return null;
   }
 

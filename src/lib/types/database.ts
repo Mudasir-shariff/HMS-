@@ -73,11 +73,14 @@ export interface Doctor {
   user?: User;
 }
 
+export type PatientGender = 'Male' | 'Female' | 'Other';
+
 export interface Patient {
   id: string;
   uhid: string;             // Unique Hospital ID — permanent
   name: string;
   age: number;
+  gender?: PatientGender;
   phone: string;
   blood_group?: string;
   has_bp: boolean;

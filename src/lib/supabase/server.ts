@@ -1,16 +1,12 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { getSupabasePublicKey, getSupabaseUrl } from './config';
 
 export async function createClient() {
-  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const rawKey =
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = getSupabaseUrl();
+  const key = getSupabasePublicKey();
 
-  const url = rawUrl?.trim();
-  const key = rawKey?.trim();
-
-  if (!url || !key || url === 'your-supabase-url') {
+  if (!url || !key) {
     return createServerClient(
       'https://placeholder.supabase.co',
       'placeholder-key',

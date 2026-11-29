@@ -110,6 +110,7 @@ export default function DoctorPage() {
         ...v,
         patientName: patient?.name || 'Patient',
         patientAge: patient?.age || 0,
+        patientGender: patient?.gender,
         patientUhid: patient?.uhid || '—',
         patientPhone: patient?.phone || '—',
         hasBP: patient?.has_bp || false,
@@ -179,7 +180,9 @@ export default function DoctorPage() {
     router.push(
       `/doctor/prescribe?visitId=${targetVisit.id}&patientId=${targetVisit.patient_id}&token=${targetVisit.token_number}&name=${encodeURIComponent(
         targetVisit.patientName
-      )}&uhid=${targetVisit.patientUhid}&age=${targetVisit.patientAge}&doctorId=${resolvedDocId}`
+      )}&uhid=${targetVisit.patientUhid}&age=${targetVisit.patientAge}&gender=${encodeURIComponent(
+        targetVisit.patientGender || ''
+      )}&doctorId=${resolvedDocId}`
     );
   };
 
@@ -368,7 +371,9 @@ export default function DoctorPage() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-base font-bold text-[var(--text-strong)] leading-tight">{p.patientName}</span>
-                        <span className="text-xs text-[var(--text-muted)] font-medium tabular-nums">{p.patientAge}y</span>
+                        <span className="text-xs text-[var(--text-muted)] font-medium tabular-nums">
+                          {p.patientAge}y{p.patientGender ? ` · ${p.patientGender}` : ''}
+                        </span>
                         {p.hasBP && <StatusPill variant="warning" label="BP" />}
                         {p.hasSugar && <StatusPill variant="info" label="Sugar" />}
                       </div>

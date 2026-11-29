@@ -1,4 +1,5 @@
 import { createClient } from './client';
+import { isSupabaseConfigured as checkSupabaseConfigured } from './config';
 import { generateUUID } from '../utils/quantity';
 import type {
   Patient,
@@ -12,12 +13,7 @@ import type {
 } from '../types/database';
 
 export function isSupabaseConfigured(): boolean {
-  return !!(
-    process.env.NEXT_PUBLIC_SUPABASE_URL &&
-    (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) &&
-    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'your-supabase-url' &&
-    !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder')
-  );
+  return checkSupabaseConfigured();
 }
 
 // ── Direct Push Helpers (Atomic & Resilient) ──
@@ -231,21 +227,28 @@ export async function pushPatientToSupabase(patient: Patient) {
   inFlightPatients.add(patientId);
   try {
     const supabase = createClient();
-    const res = await withTimeout(
+    const basePayload = {
+      id: patientId,
+      uhid: patient.uhid,
+      name: patient.name,
+      age: patient.age,
+      phone: patient.phone,
+      blood_group: patient.blood_group || null,
+      has_bp: patient.has_bp,
+      has_sugar: patient.has_sugar,
+      other_conditions: patient.other_conditions || null,
+      updated_at: new Date().toISOString(),
+    };
+    let res = await withTimeout(
       supabase.from('patients').upsert({
-        id: patientId,
-        uhid: patient.uhid,
-        name: patient.name,
-        age: patient.age,
-        phone: patient.phone,
-        blood_group: patient.blood_group || null,
-        has_bp: patient.has_bp,
-        has_sugar: patient.has_sugar,
-        other_conditions: patient.other_conditions || null,
-        updated_at: new Date().toISOString(),
+        ...basePayload,
+        gender: patient.gender || null,
       }),
       4000
     );
+    if (res?.error && (res.error.code === 'PGRST204' || res.error.message.toLowerCase().includes('gender'))) {
+      res = await withTimeout(supabase.from('patients').upsert(basePayload), 4000);
+    }
     if (res?.error) console.warn('Supabase patient push warning:', res.error.message);
   } catch (e: any) {
     console.warn('Failed to push patient to Supabase:', e?.message || e);
