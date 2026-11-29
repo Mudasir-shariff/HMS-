@@ -4,10 +4,7 @@ import type {
   Patient,
   Visit,
   Prescription,
-  PrescriptionItem,
   Admission,
-  HospitalSettings,
-  UserRole,
   UserAccount,
   Ward,
   Bed,
@@ -21,21 +18,6 @@ export function isSupabaseConfigured(): boolean {
     process.env.NEXT_PUBLIC_SUPABASE_URL !== 'your-supabase-url' &&
     !process.env.NEXT_PUBLIC_SUPABASE_URL.includes('placeholder')
   );
-}
-
-let isSyncing = false;
-let isRealtimeSubscribed = false;
-
-/**
- * Direct Supabase sync & push operations
- */
-export async function syncFromSupabase(): Promise<boolean> {
-  return true;
-}
-
-export function initSupabaseRealtime() {
-  // No-op: The single unified persistent WebSocket channel is managed by RealtimeProvider (src/lib/realtime/realtime-provider.tsx)
-  return;
 }
 
 // ── Direct Push Helpers (Atomic & Resilient) ──
@@ -373,11 +355,21 @@ const doctorResolutionCache = new Map<string, string>();
 
 const inFlightPrescriptions = new Set<string>();
 
-export async function pushPrescriptionToSupabase(rx: Prescription) {
+export async function pushPrescriptionToSupabase(
+  rx: Prescription,
+  options?: { throwOnError?: boolean }
+) {
   if (!isSupabaseConfigured() || !rx?.id) return;
   const rxId = isValidUUID(rx.id) ? rx.id : generateUUID();
   if (inFlightPrescriptions.has(rxId)) return;
   inFlightPrescriptions.add(rxId);
+
+  const failOrWarn = (message: string) => {
+    console.warn(message);
+    if (options?.throwOnError) {
+      throw new Error(message);
+    }
+  };
 
   try {
     const supabase = createClient();
@@ -419,7 +411,7 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
     );
 
     if (rxUpsertRes === null) {
-      console.warn('Prescription upsert timed out; halting dependent writes for', rxId);
+      failOrWarn(`Prescription save timed out for ${rxId}`);
       return;
     }
 
@@ -436,11 +428,11 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
         3000
       );
       if (coreRxRes === null) {
-        console.warn('Prescription core schema retry timed out; halting dependent writes for', rxId);
+        failOrWarn(`Prescription core save timed out for ${rxId}`);
         return;
       }
       if (coreRxRes.error) {
-        console.warn('Prescription core schema retry failed, halting dependent writes:', coreRxRes.error.message);
+        failOrWarn(`Prescription save failed: ${coreRxRes.error.message}`);
         return;
       }
     }
@@ -466,7 +458,8 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
         4000
       );
       if (itemsRes === null) {
-        console.warn('Prescription items upsert timed out; halting items retry for', rxId);
+        failOrWarn(`Prescription items save timed out for ${rxId}`);
+        return;
       } else if (itemsRes.error) {
         console.warn('Items full upsert warning, retrying core schema:', itemsRes.error.message);
         const coreItems = rx.items.map((it) => ({
@@ -486,7 +479,8 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
           3000
         );
         if (coreItemsRes === null) {
-          console.warn('Core items retry timed out; halting items retry for', rxId);
+          failOrWarn(`Core items save timed out for ${rxId}`);
+          return;
         } else if (coreItemsRes.error) {
           console.warn('Core items retry failed, attempting without drug_id:', coreItemsRes.error.message);
           const safeItems = rx.items.map((it) => ({
@@ -506,9 +500,11 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
             3000
           );
           if (safeItemsRes === null) {
-            console.warn('Safe items retry timed out for', rxId);
+            failOrWarn(`Safe items save timed out for ${rxId}`);
+            return;
           } else if (safeItemsRes.error) {
-            console.warn('Safe items retry failed:', safeItemsRes.error.message);
+            failOrWarn(`Prescription items failed to save: ${safeItemsRes.error.message}`);
+            return;
           }
         }
       }
@@ -551,6 +547,9 @@ export async function pushPrescriptionToSupabase(rx: Prescription) {
     }
   } catch (e) {
     console.warn('Failed to push prescription to Supabase:', e);
+    if (options?.throwOnError) {
+      throw e instanceof Error ? e : new Error('Failed to save prescription');
+    }
   } finally {
     inFlightPrescriptions.delete(rxId);
   }
@@ -619,16 +618,6 @@ export async function pushWardToSupabase(ward: Ward): Promise<{ success: boolean
   }
 }
 
-export async function deleteWardFromSupabase(wardId: string) {
-  if (!isSupabaseConfigured() || !isValidUUID(wardId)) return;
-  try {
-    const supabase = createClient();
-    await supabase.from('wards').delete().eq('id', wardId);
-  } catch (err) {
-    console.warn('Failed to delete ward from Supabase:', err);
-  }
-}
-
 export async function pushBedToSupabase(bed: Bed): Promise<{ success: boolean; error?: any }> {
   if (!isSupabaseConfigured()) return { success: true };
   try {
@@ -650,45 +639,6 @@ export async function pushBedToSupabase(bed: Bed): Promise<{ success: boolean; e
   } catch (e) {
     console.warn('Failed to push bed to Supabase:', e);
     return { success: false, error: e };
-  }
-}
-
-export async function deleteBedFromSupabase(bedId: string) {
-  if (!isSupabaseConfigured() || !isValidUUID(bedId)) return;
-  try {
-    const supabase = createClient();
-    await supabase.from('beds').delete().eq('id', bedId);
-  } catch (err) {
-    console.warn('Failed to delete bed from Supabase:', err);
-  }
-}
-
-export async function pushSettingsToSupabase(settings: HospitalSettings) {
-  if (!isSupabaseConfigured()) return;
-  try {
-    const supabase = createClient();
-    const existing = await supabase.from('hospital_settings').select('id').limit(1).maybeSingle();
-    let idToUse = existing?.data?.id;
-    if (!idToUse && isValidUUID(settings.id)) {
-      idToUse = settings.id;
-    }
-    const payload: any = {
-      hospital_name: settings.hospital_name,
-      address: settings.address,
-      phone: settings.phone,
-      token_reset_hour: settings.token_reset_hour,
-      ip_hours_per_day: settings.ip_hours_per_day,
-      prescription_paper_size: settings.prescription_paper_size,
-      prescription_header: settings.prescription_header,
-      prescription_footer: settings.prescription_footer,
-      low_stock_days_warning: settings.low_stock_days_warning,
-      expiry_days_warning: settings.expiry_days_warning,
-      updated_at: new Date().toISOString(),
-    };
-    if (idToUse) payload.id = idToUse;
-    await supabase.from('hospital_settings').upsert(payload);
-  } catch (e) {
-    console.warn('Failed to push settings to Supabase:', e);
   }
 }
 

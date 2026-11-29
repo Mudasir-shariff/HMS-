@@ -1,7 +1,8 @@
 import type { Metadata, Viewport } from 'next';
 import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
-import { AppShell } from '@/components/layout';
+import { AppShell, ShellUiProvider } from '@/components/layout';
+import { ToastProvider } from '@/components/ui';
 import { AuthProvider } from '@/lib/auth/context';
 import { QueryProvider } from '@/lib/query/provider';
 import { RealtimeProvider } from '@/lib/realtime/realtime-provider';
@@ -62,7 +63,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <QueryProvider>
           <AuthProvider>
             <RealtimeProvider>
-              <AppShell>{children}</AppShell>
+              <ShellUiProvider>
+                <ToastProvider>
+                  <AppShell>{children}</AppShell>
+                </ToastProvider>
+              </ShellUiProvider>
             </RealtimeProvider>
           </AuthProvider>
         </QueryProvider>

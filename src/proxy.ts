@@ -5,7 +5,6 @@ import type { UserRole } from '@/lib/types/database';
 
 const PUBLIC_PATHS = [
   '/login',
-  '/register',
   '/privacy-policy',
   '/terms-and-conditions',
   '/manifest.webmanifest',
@@ -15,6 +14,7 @@ const PUBLIC_PATHS = [
   '/apple-icon.png',
   '/sw.js',
   '/api/health',
+  '/api/auth',
 ];
 
 export async function proxy(request: NextRequest) {
@@ -96,7 +96,20 @@ export async function proxy(request: NextRequest) {
         });
       }
 
+      if (pathname.startsWith('/api/follow-ups')) {
+        if (role !== 'receptionist' && role !== 'admin') {
+          return NextResponse.json(
+            { error: 'Only Reception or Admin staff can manage follow-up reminders.' },
+            { status: 403 }
+          );
+        }
+        return response;
+      }
+
       if (pathname !== '/' && !canAccess(role, pathname)) {
+        if (pathname.startsWith('/api/')) {
+          return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        }
         return NextResponse.redirect(new URL(ROLE_HOME[role], request.url));
       }
 
@@ -104,8 +117,12 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // 3. Fallback / Cookie session check (e.g. from session cookie or role cookie):
-  let roleCookie = request.cookies.get('hms_role')?.value as UserRole | undefined;
+  // 3. Fallback / Cookie session check (server-verified httpOnly cookie prioritized):
+  let roleCookie = (
+    request.cookies.get('hms_verified_role')?.value ||
+    request.cookies.get('hms_role')?.value
+  ) as UserRole | undefined;
+
   if (!roleCookie) {
     const sessionCookie = request.cookies.get('hms_session_user')?.value;
     if (sessionCookie) {
@@ -120,13 +137,35 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // If no session and no role cookie on protected path, redirect to login
+  // If no session and no role cookie on protected path, redirect to single login (or return 401 for API routes)
   if (!roleCookie && !isPublicPath) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
     return NextResponse.redirect(new URL('/login', request.url));
+  }
+
+  // API authorization check
+  if (pathname.startsWith('/api/follow-ups')) {
+    if (roleCookie !== 'receptionist' && roleCookie !== 'admin') {
+      return NextResponse.json(
+        { error: 'Only Reception or Admin staff can manage follow-up reminders.' },
+        { status: 403 }
+      );
+    }
+    return NextResponse.next();
+  }
+
+  // Lock down /register for non-admin sessions in single-login mode
+  if (pathname.startsWith('/register') && roleCookie !== 'admin') {
+    return NextResponse.redirect(new URL(roleCookie ? ROLE_HOME[roleCookie] : '/login', request.url));
   }
 
   // If role cookie exists, enforce role-based access control
   if (roleCookie && pathname !== '/' && !canAccess(roleCookie, pathname)) {
+    if (pathname.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
     return NextResponse.redirect(new URL(ROLE_HOME[roleCookie], request.url));
   }
 

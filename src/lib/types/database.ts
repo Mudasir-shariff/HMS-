@@ -19,6 +19,24 @@ export type DoseRelation = 'before_food' | 'after_food';
 
 export type IPStatus = 'admitted' | 'discharged';
 
+export type FollowUpReminderStatus =
+  | 'pending'
+  | 'sent'
+  | 'confirmed'
+  | 'rescheduled'
+  | 'cancelled';
+
+export interface FollowUpReminder {
+  visit_id: string;
+  status: FollowUpReminderStatus;
+  opened_at?: string | null;
+  sent_at?: string | null;
+  confirmed_at?: string | null;
+  notes?: string | null;
+  updated_by?: string | null;
+  updated_at: string;
+}
+
 // ── Core tables ──
 
 export interface User {

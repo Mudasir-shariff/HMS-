@@ -6,7 +6,6 @@ import { PageHeader } from '@/components/layout';
 import { useAuth } from '@/lib/auth/context';
 import {
   useVisits,
-  usePatients,
   useDoctors,
   useAdmissions,
   useBeds,
@@ -17,7 +16,6 @@ import Link from 'next/link';
 export default function HomePage() {
   const { user } = useAuth();
   const { data: visits = [] } = useVisits();
-  const { data: patients = [] } = usePatients();
   const { data: doctors = [] } = useDoctors();
   const { data: admissions = [] } = useAdmissions();
   const { data: beds = [] } = useBeds();

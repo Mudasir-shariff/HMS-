@@ -2,8 +2,7 @@ import { createClient } from '@/lib/supabase/client';
 import { getQueryClient } from '@/lib/query/provider';
 import { queryKeys } from '@/lib/query/keys';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
-import type { QueryClient } from '@tanstack/react-query';
-import type { Patient, Visit } from '@/lib/types/database';
+import type { FollowUpReminder, FollowUpReminderStatus, Patient, Visit } from '@/lib/types/database';
 
 export interface RegisterPatientParams {
   name: string;
@@ -15,6 +14,8 @@ export interface RegisterPatientParams {
   hasSugar?: boolean;
   otherConditions?: string;
   uhid?: string;
+  /** When true (e.g. new family member sharing a phone), never match/overwrite an existing patient record */
+  forceNewPatient?: boolean;
 }
 
 async function withTimeout<T>(promise: PromiseLike<T>, ms = 3500): Promise<T | null> {
@@ -63,7 +64,8 @@ export async function registerPatientAndVisitAtomic(
       p_has_bp: Boolean(params.hasBP),
       p_has_sugar: Boolean(params.hasSugar),
       p_other_conditions: params.otherConditions || null,
-      p_uhid: params.uhid || null,
+      p_uhid: params.forceNewPatient ? null : params.uhid || null,
+      p_force_new: Boolean(params.forceNewPatient),
     }),
     3500
   );
@@ -79,14 +81,16 @@ export async function registerPatientAndVisitAtomic(
     const cleanPhone = params.phone.trim();
     const cleanUhid = params.uhid?.trim().toUpperCase();
 
-    // 1. Check for existing patient by UHID or phone
-    if (cleanUhid) {
-      const { data: p } = await supabase.from('patients').select('*').eq('uhid', cleanUhid).maybeSingle();
-      if (p) patient = p as Patient;
-    }
-    if (!patient && cleanPhone && cleanPhone.length >= 10) {
-      const { data: p } = await supabase.from('patients').select('*').eq('phone', cleanPhone).maybeSingle();
-      if (p) patient = p as Patient;
+    // 1. Check for existing patient by UHID or phone (skip when explicitly registering a new family member)
+    if (!params.forceNewPatient) {
+      if (cleanUhid) {
+        const { data: p } = await supabase.from('patients').select('*').eq('uhid', cleanUhid).is('deleted_at', null).maybeSingle();
+        if (p) patient = p as Patient;
+      }
+      if (!patient && cleanPhone && cleanPhone.length >= 10) {
+        const { data: p } = await supabase.from('patients').select('*').eq('phone', cleanPhone).is('deleted_at', null).maybeSingle();
+        if (p) patient = p as Patient;
+      }
     }
 
     if (patient) {
@@ -106,9 +110,17 @@ export async function registerPatientAndVisitAtomic(
         .single();
       if (!uErr && updated) patient = updated as Patient;
     } else {
-      const year = new Date().getFullYear();
-      const randHex = Math.floor(1000 + Math.random() * 9000);
-      const generatedUhid = cleanUhid || `RK-${year}-${randHex}`;
+      let generatedUhid = !params.forceNewPatient ? cleanUhid : undefined;
+      if (!generatedUhid) {
+        const { data: rpcUhid } = await supabase.rpc('generate_next_uhid');
+        if (typeof rpcUhid === 'string' && rpcUhid.trim()) {
+          generatedUhid = rpcUhid.trim();
+        } else {
+          const year = new Date().getFullYear();
+          const randHex = Math.floor(1000 + Math.random() * 9000);
+          generatedUhid = `RK-${year}-${randHex}`;
+        }
+      }
       const newId = crypto.randomUUID();
       const { data: created, error: cErr } = await supabase
         .from('patients')
@@ -215,50 +227,56 @@ export async function registerPatientAndVisitAtomic(
   return { patient, visit };
 }
 
-/**
- * Optimistic Concurrency Update helper.
- * If expectedVersion is supplied and the row in DB has a newer version,
- * throws an Error indicating record has changed.
- */
-export async function updateWithVersionCheck<T extends { id: string }>(
-  table: string,
-  id: string,
-  payload: Partial<T>,
-  expectedVersion?: number
-): Promise<T> {
-  const supabase = createClient();
-
-  let query = supabase.from(table).update({
-    ...payload,
-    updated_at: new Date().toISOString(),
-  }).eq('id', id);
-
-  if (expectedVersion !== undefined) {
-    query = query.eq('version', expectedVersion);
-  }
-
-  const { data, error } = await query.select('*').single();
-
-  if (error) {
-    if (error.code === 'PGRST116') {
-      throw new Error('This record was modified by another user. Please reload the page to see the latest changes.');
-    }
-    throw new Error(error.message);
-  }
-
-  return data as T;
+export interface UpdateFollowUpReminderParams {
+  visitId: string;
+  status?: FollowUpReminderStatus;
+  openedWhatsapp?: boolean;
+  notes?: string | null;
+  openedAt?: string | null;
+  sentAt?: string | null;
+  confirmedAt?: string | null;
+  updatedAt?: string;
 }
 
-/**
- * Soft delete record by setting deleted_at timestamp.
- */
-export async function softDeleteRecord(table: string, id: string): Promise<void> {
-  const supabase = createClient();
-  const { error } = await supabase.from(table).update({
-    deleted_at: new Date().toISOString(),
-  }).eq('id', id);
+export async function updateFollowUpReminder(
+  params: UpdateFollowUpReminderParams
+): Promise<FollowUpReminder> {
+  const response = await fetch(
+    `/api/follow-ups/${encodeURIComponent(params.visitId)}/reminder`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({
+        status: params.status,
+        openedWhatsapp: params.openedWhatsapp,
+        notes: params.notes,
+        openedAt: params.openedAt,
+        sentAt: params.sentAt,
+        confirmedAt: params.confirmedAt,
+        updatedAt: params.updatedAt,
+      }),
+    }
+  );
 
-  if (error) {
-    throw new Error(error.message);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.reminder) {
+    throw new Error(data?.error || 'Failed to save follow-up reminder status.');
   }
+
+  const reminder = data.reminder as FollowUpReminder;
+  const client = getQueryClient();
+  client.setQueryData<FollowUpReminder[]>(queryKeys.followUpReminders.all, (old = []) => {
+    const idx = old.findIndex((r) => r.visit_id === reminder.visit_id);
+    if (idx >= 0) {
+      const next = [...old];
+      next[idx] = reminder;
+      return next;
+    }
+    return [reminder, ...old];
+  });
+  broadcastChange('follow_up_reminder_updated', { reminder });
+  client.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
+
+  return reminder;
 }

@@ -21,7 +21,7 @@ export function getLocalAuditLogs(): AuditLog[] {
 /**
  * Saves audit logs to local storage.
  */
-export function saveLocalAuditLogs(logs: AuditLog[]) {
+function saveLocalAuditLogs(logs: AuditLog[]) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(logs.slice(0, 1000)));

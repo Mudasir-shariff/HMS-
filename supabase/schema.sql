@@ -250,6 +250,19 @@ CREATE TABLE IF NOT EXISTS public.audit_logs (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- Cross-Desk Follow-Up Reminders
+CREATE TABLE IF NOT EXISTS public.follow_up_reminders (
+  visit_id      UUID PRIMARY KEY REFERENCES public.visits(id) ON DELETE CASCADE,
+  status        TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending', 'sent', 'confirmed', 'rescheduled', 'cancelled')),
+  opened_at     TIMESTAMPTZ,
+  sent_at       TIMESTAMPTZ,
+  confirmed_at  TIMESTAMPTZ,
+  notes         TEXT,
+  updated_by    TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- -----------------------------------------------------------------------------
 -- 2. SEQUENCES & CONCURRENCY-SAFE GENERATORS
 -- -----------------------------------------------------------------------------
@@ -305,7 +318,8 @@ CREATE OR REPLACE FUNCTION public.register_patient_and_visit_atomic(
   p_has_bp BOOLEAN DEFAULT FALSE,
   p_has_sugar BOOLEAN DEFAULT FALSE,
   p_other_conditions TEXT DEFAULT NULL,
-  p_uhid TEXT DEFAULT NULL
+  p_uhid TEXT DEFAULT NULL,
+  p_force_new BOOLEAN DEFAULT FALSE
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -320,14 +334,14 @@ DECLARE
   v_patient_id UUID := NULL;
   v_visit_id UUID;
 BEGIN
-  IF p_uhid IS NOT NULL AND p_uhid != '' THEN
+  IF p_uhid IS NOT NULL AND p_uhid != '' AND NOT COALESCE(p_force_new, FALSE) THEN
     SELECT * INTO v_patient FROM public.patients WHERE uhid = UPPER(TRIM(p_uhid)) AND deleted_at IS NULL LIMIT 1 FOR UPDATE;
     IF FOUND THEN
       v_patient_id := v_patient.id;
     END IF;
   END IF;
 
-  IF v_patient_id IS NULL AND p_phone IS NOT NULL AND LENGTH(TRIM(p_phone)) >= 10 THEN
+  IF NOT COALESCE(p_force_new, FALSE) AND v_patient_id IS NULL AND p_phone IS NOT NULL AND LENGTH(TRIM(p_phone)) >= 10 THEN
     SELECT * INTO v_patient FROM public.patients WHERE phone = TRIM(p_phone) AND deleted_at IS NULL LIMIT 1 FOR UPDATE;
     IF FOUND THEN
       v_patient_id := v_patient.id;
@@ -393,8 +407,9 @@ ALTER TABLE public.lab_test_orders    DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wards              DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.beds               DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admissions         DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.hospital_settings  DISABLE ROW LEVEL SECURITY;
-ALTER TABLE public.audit_logs         DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hospital_settings    DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.audit_logs           DISABLE ROW LEVEL SECURITY;
+ALTER TABLE public.follow_up_reminders  DISABLE ROW LEVEL SECURITY;
 
 GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
@@ -432,13 +447,13 @@ DELETE FROM public.user_profiles WHERE email IN (
   'admin@hospital.local',
   'doctor@hospital.local',
   'dr.priya@hospital.local',
-  'reception@hospital.local',
-  ) OR id IN (
+  'reception@hospital.local'
+) OR id IN (
   '11111111-1111-4111-a111-111111111111',
   '22222222-2222-4222-a222-222222222222',
   '33333333-3333-4333-a333-333333333333',
-  '44444444-4444-4444-a444-444444444444',
-  );
+  '44444444-4444-4444-a444-444444444444'
+);
 
 -- Delete any legacy demo doctors
 DELETE FROM public.doctors WHERE full_name IN (
@@ -469,10 +484,75 @@ DELETE FROM public.wards WHERE id IN (
   'e0000003-0000-0000-0000-000000000003'
 );
 
--- NOTE: No dummy patients, visits, prescriptions, or accounts are inserted.
--- All data is created exclusively through live hospital operations.
+-- Seed standard Single Login hospital portal accounts (Receptionist & Doctor)
+INSERT INTO public.user_profiles (
+  id, email, password, full_name, role, is_active, consultation_fee, created_at, updated_at
+) VALUES (
+  '10000000-0000-4000-a000-000000000001',
+  'RKHOSPITAL',
+  'RK@26-1203',
+  'RK Hospital Reception',
+  'receptionist',
+  TRUE,
+  0,
+  NOW(),
+  NOW()
+) ON CONFLICT (id) DO UPDATE SET
+  email = EXCLUDED.email,
+  password = EXCLUDED.password,
+  full_name = EXCLUDED.full_name,
+  role = EXCLUDED.role,
+  is_active = TRUE,
+  deleted_at = NULL,
+  updated_at = NOW();
+
+INSERT INTO public.user_profiles (
+  id, email, password, full_name, role, specialization, consultation_room, consultation_fee, opd_timings, is_active, created_at, updated_at
+) VALUES (
+  '20000000-0000-4000-a000-000000000002',
+  'Doctor@RK',
+  'RK@1243',
+  'Dr. Pruthveesh .R',
+  'doctor',
+  'Trauma & Joint Replacement Surgeon',
+  'OPD Room 1',
+  500,
+  '09:00 AM - 01:00 PM',
+  TRUE,
+  NOW(),
+  NOW()
+) ON CONFLICT (id) DO UPDATE SET
+  email = EXCLUDED.email,
+  password = EXCLUDED.password,
+  full_name = EXCLUDED.full_name,
+  role = EXCLUDED.role,
+  specialization = EXCLUDED.specialization,
+  is_active = TRUE,
+  deleted_at = NULL,
+  updated_at = NOW();
+
+INSERT INTO public.doctors (
+  id, user_id, full_name, specialization, consultation_room, consultation_fee, opd_timings, is_available, created_at, updated_at
+) VALUES (
+  '20000000-0000-4000-a000-000000000002',
+  '20000000-0000-4000-a000-000000000002',
+  'Dr. Pruthveesh .R',
+  'Trauma & Joint Replacement Surgeon',
+  'OPD Room 1',
+  500,
+  '09:00 AM - 01:00 PM',
+  TRUE,
+  NOW(),
+  NOW()
+) ON CONFLICT (id) DO UPDATE SET
+  user_id = EXCLUDED.user_id,
+  full_name = EXCLUDED.full_name,
+  specialization = EXCLUDED.specialization,
+  is_available = TRUE,
+  deleted_at = NULL,
+  updated_at = NOW();
 
 -- Verification
-SELECT 'RADHAKRISHNA HOSPITAL: Clean Production Schema Active with 0 Test Data' AS result;
+SELECT 'RADHAKRISHNA HOSPITAL: Clean Production Schema Active' AS result;
 
 

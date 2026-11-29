@@ -1,17 +1,15 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Plus,
   Hash,
   Clock,
   Phone,
   Stethoscope,
-  Search,
   BedDouble,
   ArrowRight,
   CheckCircle,
-  Pill,
   ChevronRight,
   Check,
   Trash2,
@@ -23,28 +21,24 @@ import {
   AlertTriangle,
   UserCheck,
   Copy,
-  ExternalLink,
   FileText,
   RefreshCw,
-  X,
-  Share2,
 } from 'lucide-react';
 import Link from 'next/link';
-import { Card, CardHeader, Button, StatusPill, SearchInput, Avatar, EmptyState } from '@/components/ui';
+import { Card, CardHeader, Button, StatusPill, SearchInput, Avatar, EmptyState, Dialog, useToast } from '@/components/ui';
 import { PageHeader } from '@/components/layout';
-import { useVisits, usePatients, useDoctors, useHospitalSettings } from '@/lib/query/hooks';
+import { useVisits, usePatients, useDoctors, useHospitalSettings, useFollowUpReminders } from '@/lib/query/hooks';
 import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
 import { deleteVisitsFromSupabase } from '@/lib/supabase/sync';
+import { updateFollowUpReminder } from '@/lib/api/mutations';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
 import {
   isTodayOrWithin24Hours,
   categorizeFollowUpDate,
   formatFollowUpDisplay,
   getDaysDifference,
-  parseLocalDate,
-  type FollowUpCategory,
 } from '@/lib/utils/date';
 import {
   buildFollowUpWhatsAppMessage,
@@ -53,7 +47,7 @@ import {
 import { formatPhoneDisplay, cleanIndianPhone } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
 import { useAuth } from '@/lib/auth/context';
-import type { VisitStatus, Visit } from '@/lib/types/database';
+import type { Visit, FollowUpReminder } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
 type StageFilter = 'all' | 'with_doctor' | 'waiting' | 'in_consultation' | 'completed';
@@ -61,27 +55,26 @@ type ReceptionTab = 'queue' | 'follow_ups';
 type FollowUpTimeframe = 'tomorrow' | 'today' | 'upcoming' | 'overdue' | 'all';
 type ReminderStatusFilter = 'all' | 'pending' | 'sent' | 'confirmed';
 
-interface ReminderRecord {
-  status: 'pending' | 'sent' | 'confirmed' | 'rescheduled' | 'cancelled';
-  sentAt?: string;
-  notes?: string;
-}
-
-const statusMap: Record<VisitStatus, { variant: 'info' | 'success' | 'danger' | 'warning'; label: string }> = {
-  waiting: { variant: 'warning', label: 'In Doctor Queue' },
-  in_consultation: { variant: 'info', label: 'In Consultation' },
-  completed: { variant: 'success', label: 'Completed' },
-  prescribed: { variant: 'success', label: 'Completed' },
-  dispensed: { variant: 'success', label: 'Completed' },
-};
-
 export default function ReceptionPage() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { user } = useAuth();
-  const { data: visits = [] } = useVisits();
+  const {
+    data: visits = [],
+    isLoading: visitsLoading,
+    isError: visitsError,
+    error: visitsErrorObj,
+    refetch: refetchVisits,
+  } = useVisits();
   const { data: patients = [] } = usePatients();
   const { data: doctors = [] } = useDoctors();
   const { data: hospitalSettings } = useHospitalSettings();
+  const {
+    data: serverReminders = [],
+    isLoading: remindersLoading,
+    isError: remindersError,
+    refetch: refetchReminders,
+  } = useFollowUpReminders(true);
 
   // Top Section Selector: OPD Queue vs Follow-up Reminders
   const [activeTab, setActiveTab] = useState<ReceptionTab>('queue');
@@ -90,49 +83,73 @@ export default function ReceptionPage() {
   const [search, setSearch] = useState('');
   const [doctorFilter, setDoctorFilter] = useState('all');
   const [stageFilter, setStageFilter] = useState<StageFilter>('all');
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Follow-up Reminders Sub-Filters
   const [timeframeFilter, setTimeframeFilter] = useState<FollowUpTimeframe>('tomorrow');
   const [reminderFilter, setReminderFilter] = useState<ReminderStatusFilter>('all');
   const [followUpDoctorFilter, setFollowUpDoctorFilter] = useState('all');
   const [followUpSearch, setFollowUpSearch] = useState('');
+  const [updatingReminderVisitId, setUpdatingReminderVisitId] = useState<string | null>(null);
+  const deleteCancelBtnRef = useRef<HTMLButtonElement>(null);
 
-  // Follow-up Reminder Status Tracking (persisted to localStorage)
-  const [reminderStatuses, setReminderStatuses] = useState<Record<string, ReminderRecord>>({});
-
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const stored = localStorage.getItem('hms_follow_up_reminders');
-        if (stored) {
-          setReminderStatuses(JSON.parse(stored));
-        }
-      } catch {}
+  // Server-backed follow-up reminder lookup map shared across reception desks
+  const reminderStatuses = useMemo(() => {
+    const map: Record<string, FollowUpReminder> = {};
+    for (const rem of serverReminders) {
+      map[rem.visit_id] = rem;
     }
-  }, []);
+    return map;
+  }, [serverReminders]);
 
-  function saveReminderStatus(visitId: string, status: ReminderRecord['status'], extra?: { sentAt?: string; notes?: string }) {
-    setReminderStatuses((prev) => {
-      const updated = {
-        ...prev,
-        [visitId]: {
-          ...(prev[visitId] || {}),
-          status,
-          sentAt: extra?.sentAt || (status === 'sent' ? new Date().toISOString() : prev[visitId]?.sentAt),
-          notes: extra?.notes ?? prev[visitId]?.notes,
-        },
-      };
+  // One-time migration of legacy device-local reminder records into shared backend storage
+  const legacyMigratedRef = useRef(false);
+  useEffect(() => {
+    if (legacyMigratedRef.current || remindersLoading || visits.length === 0) return;
+    if (typeof window === 'undefined') return;
+    if (localStorage.getItem('hms_follow_up_reminders_migrated') === '1') {
+      legacyMigratedRef.current = true;
+      return;
+    }
+
+    const raw = localStorage.getItem('hms_follow_up_reminders');
+    if (!raw) {
+      localStorage.setItem('hms_follow_up_reminders_migrated', '1');
+      legacyMigratedRef.current = true;
+      return;
+    }
+
+    legacyMigratedRef.current = true;
+    (async () => {
       try {
-        localStorage.setItem('hms_follow_up_reminders', JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
-  }
+        const parsed = JSON.parse(raw) as Record<
+          string,
+          { status?: FollowUpReminder['status']; sentAt?: string; notes?: string }
+        >;
+        const validVisitIds = new Set(visits.map((v) => v.id));
+        const serverIds = new Set(serverReminders.map((r) => r.visit_id));
 
-  function triggerToast(msg: string) {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 4500);
+        for (const [visitId, rec] of Object.entries(parsed)) {
+          if (!validVisitIds.has(visitId) || serverIds.has(visitId)) continue;
+          if (!rec?.status || rec.status === 'pending') continue;
+          await updateFollowUpReminder({
+            visitId,
+            status: rec.status,
+            sentAt: rec.sentAt || null,
+            notes: rec.notes ?? null,
+          }).catch(() => {});
+        }
+        localStorage.setItem('hms_follow_up_reminders_migrated', '1');
+        localStorage.removeItem('hms_follow_up_reminders');
+      } catch {
+        // Leave intact if JSON malformed
+      }
+    })();
+  }, [remindersLoading, visits, serverReminders]);
+
+  function triggerToast(msg: string, type: 'success' | 'error' | 'info' = 'success') {
+    if (type === 'error') toast.error(msg);
+    else if (type === 'info') toast.info(msg);
+    else toast.success(msg);
   }
 
   const [updatingVisitId, setUpdatingVisitId] = useState<string | null>(null);
@@ -147,7 +164,7 @@ export default function ReceptionPage() {
   // -------------------------------------------------------------
   // OPD Queue Memoized Calculations
   // -------------------------------------------------------------
-  const { todayVisits, waitingOnly, consultingOnly, completedOnly, countWaitingTotal } = useMemo(() => {
+  const { todayVisits, waitingOnly, consultingOnly, completedOnly } = useMemo(() => {
     const patientMap = new Map<string, (typeof patients)[0]>();
     patients.forEach((p) => patientMap.set(p.id, p));
 
@@ -266,100 +283,6 @@ export default function ReceptionPage() {
         };
       });
 
-    // 2. If no visits currently carry follow_up_date (e.g. initial start),
-    // provide realistic demo follow-ups using existing patients/doctors
-    if (list.length === 0 && patients.length > 0) {
-      const tomorrowStr = (() => {
-        const d = new Date();
-        d.setDate(d.getDate() + 1);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      })();
-      const todayStr = (() => {
-        const d = new Date();
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      })();
-      const in3DaysStr = (() => {
-        const d = new Date();
-        d.setDate(d.getDate() + 3);
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      })();
-
-      const p0 = patients[0];
-      const p1 = patients[1] || patients[0];
-      const p2 = patients[2] || patients[0];
-      const d0 = doctors[0] || { full_name: 'Dr. Priya Sharma', specialization: 'General Physician', consultation_room: 'Cabin 1', id: 'doc-1' };
-      const d1 = doctors[1] || d0;
-
-      return [
-        {
-          id: 'demo-followup-1',
-          visit_number: 'V-DEMO-1',
-          patient_id: p0.id,
-          patientName: p0.name,
-          patientUhid: p0.uhid,
-          patientPhone: p0.phone,
-          patientAge: p0.age,
-          bloodGroup: p0.blood_group,
-          hasBP: p0.has_bp,
-          hasSugar: p0.has_sugar,
-          doctorId: d0.id,
-          doctorName: d0.full_name || 'Dr. Priya Sharma',
-          doctorSpec: d0.specialization || 'General Physician',
-          doctorRoom: d0.consultation_room || 'Cabin 1',
-          followUpDate: tomorrowStr,
-          daysDifference: 1,
-          category: 'tomorrow' as const,
-          instructions: 'Check fasting BP & pulse rate. Review morning medications.',
-          created_at: new Date(Date.now() - 6 * 86400000).toISOString(),
-          status: 'completed' as const,
-        },
-        {
-          id: 'demo-followup-2',
-          visit_number: 'V-DEMO-2',
-          patient_id: p1.id,
-          patientName: p1.name,
-          patientUhid: p1.uhid,
-          patientPhone: p1.phone,
-          patientAge: p1.age,
-          bloodGroup: p1.blood_group,
-          hasBP: p1.has_bp,
-          hasSugar: p1.has_sugar,
-          doctorId: d1.id,
-          doctorName: d1.full_name || 'Dr. Assigned',
-          doctorSpec: d1.specialization || 'Cardiology',
-          doctorRoom: d1.consultation_room || 'Cabin 2',
-          followUpDate: todayStr,
-          daysDifference: 0,
-          category: 'today' as const,
-          instructions: 'Repeat post-prandial blood sugar & HbA1c test report.',
-          created_at: new Date(Date.now() - 7 * 86400000).toISOString(),
-          status: 'completed' as const,
-        },
-        {
-          id: 'demo-followup-3',
-          visit_number: 'V-DEMO-3',
-          patient_id: p2.id,
-          patientName: p2.name,
-          patientUhid: p2.uhid,
-          patientPhone: p2.phone,
-          patientAge: p2.age,
-          bloodGroup: p2.blood_group,
-          hasBP: p2.has_bp,
-          hasSugar: p2.has_sugar,
-          doctorId: d0.id,
-          doctorName: d0.full_name || 'Dr. Priya Sharma',
-          doctorSpec: d0.specialization || 'General Physician',
-          doctorRoom: d0.consultation_room || 'Cabin 1',
-          followUpDate: in3DaysStr,
-          daysDifference: 3,
-          category: 'upcoming' as const,
-          instructions: 'Evaluate knee pain response to physiotherapy and painkillers.',
-          created_at: new Date(Date.now() - 4 * 86400000).toISOString(),
-          status: 'completed' as const,
-        },
-      ];
-    }
-
     return list;
   }, [visits, patients, doctors]);
 
@@ -431,11 +354,27 @@ export default function ReceptionPage() {
   // -------------------------------------------------------------
   // Action Handlers
   // -------------------------------------------------------------
-  function handleSendWhatsApp(item: (typeof allFollowUps)[0], customText?: string) {
+  async function handlePersistReminder(
+    visitId: string,
+    payload: Parameters<typeof updateFollowUpReminder>[0],
+    successMsg?: string
+  ) {
+    setUpdatingReminderVisitId(visitId);
+    try {
+      await updateFollowUpReminder(payload);
+      if (successMsg) triggerToast(successMsg, 'success');
+    } catch (err: any) {
+      triggerToast(err?.message || 'Could not sync reminder update across desks. Please retry.', 'error');
+    } finally {
+      setUpdatingReminderVisitId(null);
+    }
+  }
+
+  async function handleOpenWhatsApp(item: (typeof allFollowUps)[0], customText?: string) {
     const rawPhone = item.patientPhone;
     const cleaned = cleanIndianPhone(rawPhone);
     if (!cleaned) {
-      triggerToast(`Cannot send WhatsApp: Patient ${item.patientName} does not have a valid mobile number.`);
+      triggerToast(`Cannot open WhatsApp: ${item.patientName} does not have a valid mobile number.`, 'error');
       return;
     }
 
@@ -455,10 +394,27 @@ export default function ReceptionPage() {
       });
 
     const url = generateWhatsAppUrl(cleaned, message);
-    window.open(url, '_blank');
+    window.open(url, '_blank', 'noopener,noreferrer');
 
+    // Opening WhatsApp does NOT mark "Sent": leave status pending until staff confirm sending
+    await handlePersistReminder(item.id, {
+      visitId: item.id,
+      openedWhatsapp: true,
+    });
+
+    triggerToast(
+      `WhatsApp opened for ${item.patientName}. Click "Mark as Sent" after delivering the message.`,
+      'info'
+    );
+  }
+
+  async function handleConfirmReminderSent(item: (typeof allFollowUps)[0]) {
     const sentAt = new Date().toISOString();
-    saveReminderStatus(item.id, 'sent', { sentAt });
+    await handlePersistReminder(
+      item.id,
+      { visitId: item.id, status: 'sent', sentAt },
+      `Marked reminder as Sent for ${item.patientName}. Synced across desks.`
+    );
 
     recordAuditLog({
       action: 'UPDATE',
@@ -466,18 +422,14 @@ export default function ReceptionPage() {
       record_id: item.id,
       user_name: user?.fullName || 'Receptionist',
       user_role: user?.role || 'receptionist',
-      details: `Sent WhatsApp follow-up reminder to ${item.patientName} (${cleaned}) for appointment on ${item.followUpDate}`,
+      details: `Confirmed WhatsApp follow-up reminder sent to ${item.patientName} for ${item.followUpDate}`,
       new_data: {
         patientName: item.patientName,
-        patientPhone: cleaned,
         followUpDate: item.followUpDate,
-        doctorName: item.doctorName,
         status: 'sent',
         sentAt,
       },
     });
-
-    triggerToast(`WhatsApp reminder opened for ${item.patientName} (Follow-up due ${formatFollowUpDisplay(item.followUpDate)}).`);
   }
 
   function openCustomizeModal(item: (typeof allFollowUps)[0]) {
@@ -503,11 +455,11 @@ export default function ReceptionPage() {
       (f) => f.category === 'tomorrow' && (reminderStatuses[f.id]?.status || 'pending') === 'pending'
     );
     if (pendingTomorrow.length === 0) {
-      triggerToast('All reminders for tomorrow have already been sent!');
+      triggerToast('All reminders for tomorrow have already been sent!', 'info');
       return;
     }
     const nextItem = pendingTomorrow[0];
-    handleSendWhatsApp(nextItem);
+    handleOpenWhatsApp(nextItem);
   }
 
   async function handleConfirmReschedule() {
@@ -517,54 +469,53 @@ export default function ReceptionPage() {
     const visitId = rescheduleTarget.id;
     const oldDate = rescheduleTarget.followUpDate;
 
-    // 1. Optimistic Query Cache Update
-    queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
-      old
-        ? old.map((v) =>
-            v.id === visitId
-              ? { ...v, follow_up_date: newFollowUpDate, updated_at: new Date().toISOString() }
-              : v
-          )
-        : []
-    );
-
-    // 2. Broadcast change
-    broadcastChange('visit_updated', {
-      visit: { id: visitId, follow_up_date: newFollowUpDate },
-    });
-
-    // 3. Update reminder status
-    saveReminderStatus(visitId, 'rescheduled', { notes: `Rescheduled from ${oldDate} to ${newFollowUpDate}` });
-
-    // 4. Audit Log
-    recordAuditLog({
-      action: 'UPDATE',
-      entity_type: 'follow_up_reschedule',
-      record_id: visitId,
-      user_name: user?.fullName || 'Receptionist',
-      user_role: user?.role || 'receptionist',
-      details: `Rescheduled follow-up appointment for ${rescheduleTarget.patientName} from ${oldDate} to ${newFollowUpDate}`,
-      old_data: { followUpDate: oldDate },
-      new_data: { followUpDate: newFollowUpDate },
-    });
-
-    triggerToast(`Follow-up appointment for ${rescheduleTarget.patientName} rescheduled to ${formatFollowUpDisplay(newFollowUpDate)}.`);
-
-    // 5. Supabase sync in background
     try {
       if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(visitId)) {
         const supabase = createClient();
-        await supabase
+        const { error } = await supabase
           .from('visits')
           .update({ follow_up_date: newFollowUpDate, updated_at: new Date().toISOString() })
           .eq('id', visitId);
+        if (error) throw new Error(error.message);
       }
+
+      queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
+        old
+          ? old.map((v) =>
+              v.id === visitId
+                ? { ...v, follow_up_date: newFollowUpDate, updated_at: new Date().toISOString() }
+                : v
+            )
+          : []
+      );
+      broadcastChange('visit_updated', {
+        visit: { id: visitId, follow_up_date: newFollowUpDate },
+      });
+
+      await updateFollowUpReminder({
+        visitId,
+        status: 'rescheduled',
+        notes: `Rescheduled from ${oldDate} to ${newFollowUpDate}`,
+      });
+
+      recordAuditLog({
+        action: 'UPDATE',
+        entity_type: 'follow_up_reschedule',
+        record_id: visitId,
+        user_name: user?.fullName || 'Receptionist',
+        user_role: user?.role || 'receptionist',
+        details: `Rescheduled follow-up appointment for ${rescheduleTarget.patientName} from ${oldDate} to ${newFollowUpDate}`,
+        old_data: { followUpDate: oldDate },
+        new_data: { followUpDate: newFollowUpDate },
+      });
+
       queryClient.invalidateQueries({ queryKey: queryKeys.visits.all });
-    } catch (err) {
-      console.warn('Failed to update follow_up_date in Supabase:', err);
+      triggerToast(`Rescheduled ${rescheduleTarget.patientName} to ${formatFollowUpDisplay(newFollowUpDate)}.`);
+      setRescheduleTarget(null);
+    } catch (err: any) {
+      triggerToast(err?.message || 'Failed to reschedule follow-up appointment.', 'error');
     } finally {
       setIsRescheduling(false);
-      setRescheduleTarget(null);
     }
   }
 
@@ -760,7 +711,7 @@ export default function ReceptionPage() {
                   Schedule Follow-up
                 </Button>
                 <Link href="/reception/register">
-                  <Button size="sm" icon={<Plus size={14} />}>Register Patient</Button>
+                  <Button variant="primary" size="sm" icon={<Plus size={14} />}>Register patient</Button>
                 </Link>
               </>
             ) : (
@@ -771,7 +722,7 @@ export default function ReceptionPage() {
                   </Button>
                 </Link>
                 <Link href="/reception/register">
-                  <Button size="sm" icon={<Plus size={14} />}>Register New Patient</Button>
+                  <Button variant="primary" size="sm" icon={<Plus size={14} />}>Register patient</Button>
                 </Link>
               </>
             )}
@@ -831,22 +782,6 @@ export default function ReceptionPage() {
           )}
         </button>
       </div>
-
-      {/* Live Toast Notification Banner */}
-      {toastMessage && (
-        <div className="mb-5 bg-[var(--green-900)] text-white text-xs font-medium px-4 py-2.5 rounded-[var(--r-tile)] flex items-center justify-between shadow-[var(--shadow-float)] animate-fadeIn">
-          <div className="flex items-center gap-2">
-            <CheckCircle size={15} className="text-[var(--sage-200)] shrink-0" />
-            <span>{toastMessage}</span>
-          </div>
-          <button
-            onClick={() => setToastMessage(null)}
-            className="text-white/70 hover:text-white text-xs underline ml-4 cursor-pointer"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* ========================================================================= */}
       {/* SECTION 1: OPD LIVE QUEUE & JOURNEY */}
@@ -1024,13 +959,13 @@ export default function ReceptionPage() {
               title="Hospital Patient Journey Queue"
               count={filtered.length}
               action={
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0">
+                <div className="flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-2 w-full lg:w-auto max-w-full">
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0 max-w-full min-w-0">
                     {/* Doctor filter dropdown */}
                     <select
                       value={doctorFilter}
                       onChange={(e) => setDoctorFilter(e.target.value)}
-                      className="h-10 sm:h-9 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs text-[var(--text-body)] focus:outline-none focus:border-[var(--green-600)] shrink-0 min-h-[40px] sm:min-h-0"
+                      className="h-10 sm:h-9 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs text-[var(--text-body)] focus:outline-none focus:border-[var(--green-600)] shrink-0 max-w-[200px] min-h-[40px] sm:min-h-0"
                     >
                       <option value="all">All Doctors</option>
                       {doctors.map((d) => (
@@ -1068,8 +1003,10 @@ export default function ReceptionPage() {
                   <SearchInput
                     value={search}
                     onChange={setSearch}
+                    onClear={() => setSearch('')}
+                    clearLabel="Clear queue search"
                     placeholder="Search patient, phone, UHID..."
-                    className="w-full sm:w-56"
+                    className="w-full md:w-56"
                   />
                 </div>
               }
@@ -1136,30 +1073,79 @@ export default function ReceptionPage() {
               </div>
             )}
 
-            {filtered.length === 0 ? (
+            {visitsError && visits.length === 0 ? (
+              <div
+                role="alert"
+                className="rounded-[var(--r-tile)] border border-[var(--danger-border)] bg-[var(--danger-bg)] p-6 text-center space-y-3"
+              >
+                <div className="h-11 w-11 rounded-full bg-white text-[var(--danger)] flex items-center justify-center mx-auto border border-[var(--danger-border)]">
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <p className="text-sm font-bold text-[var(--danger-text)]">Queue could not load</p>
+                  <p className="text-xs text-[var(--danger-text)]/80 mt-1">
+                    {visitsErrorObj instanceof Error
+                      ? visitsErrorObj.message
+                      : 'Unable to fetch the reception queue. Check network connectivity.'}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<RefreshCw size={14} />}
+                  onClick={() => refetchVisits()}
+                  className="mx-auto"
+                >
+                  Retry Loading Queue
+                </Button>
+              </div>
+            ) : visitsLoading && visits.length === 0 ? (
+              <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+                Loading today&apos;s OPD queue...
+              </div>
+            ) : (search.trim() || stageFilter !== 'all' || doctorFilter !== 'all') && filtered.length === 0 ? (
               <EmptyState
                 icon={<Hash size={20} />}
-                title="No patients match the selected filter"
-                description="Try changing the filter or register a new patient."
+                title="No matching patients"
+                description="No queue entries match your current search or stage filter."
                 action={
-                  <div className="flex items-center gap-2">
-                    {stageFilter !== 'all' && (
-                      <Button size="sm" variant="secondary" onClick={() => setStageFilter('all')}>
+                  <div className="flex items-center gap-2 flex-wrap justify-center">
+                    {search.trim() && (
+                      <Button size="sm" variant="secondary" onClick={() => setSearch('')}>
+                        Clear Search
+                      </Button>
+                    )}
+                    {(stageFilter !== 'all' || doctorFilter !== 'all') && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setStageFilter('all');
+                          setDoctorFilter('all');
+                        }}
+                      >
                         Show All Patients
                       </Button>
                     )}
-                    <Link href="/reception/register">
-                      <Button size="sm" icon={<Plus size={14} />}>
-                        + Register New Patient
-                      </Button>
-                    </Link>
                   </div>
                 }
               />
+            ) : todayVisits.length === 0 ? (
+              <EmptyState
+                icon={<Hash size={20} />}
+                title="No patients in the queue"
+                description="No OPD tokens have been issued yet today. Register the first patient above to begin."
+                action={
+                  <Link href="/reception/register">
+                    <Button size="sm" variant="secondary" icon={<Plus size={14} />}>
+                      New Registration
+                    </Button>
+                  </Link>
+                }
+              />
             ) : (
-              <div className="flex flex-col gap-2.5">
+              <div className="flex flex-col gap-2">
                 {filtered.map((item) => {
-                  const s = statusMap[item.status] || { variant: 'info' as const, label: item.status };
                   const timeStr = new Date(item.created_at).toLocaleTimeString('en-IN', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -1169,7 +1155,7 @@ export default function ReceptionPage() {
                     <div
                       key={item.id}
                       className={clsx(
-                        'flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-[var(--r-tile)] p-3.5 sm:px-4 sm:py-3.5 border transition-all',
+                        'flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 rounded-[var(--r-tile)] p-3 sm:px-3.5 sm:py-3 border transition-all',
                         selectedVisitIds.includes(item.id)
                           ? 'bg-emerald-50/50 border-[var(--green-600)] shadow-2xs'
                           : 'bg-white border-[var(--line-soft)] hover:border-[var(--green-600)]/50 hover:shadow-subtle'
@@ -1439,12 +1425,12 @@ export default function ReceptionPage() {
               title="Follow-up Patient Consultations & WhatsApp Manager"
               count={filteredFollowUps.length}
               action={
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                <div className="flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-2 w-full lg:w-auto max-w-full">
                   {/* Doctor filter dropdown */}
                   <select
                     value={followUpDoctorFilter}
                     onChange={(e) => setFollowUpDoctorFilter(e.target.value)}
-                    className="h-10 sm:h-9 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs text-[var(--text-body)] focus:outline-none focus:border-[var(--green-600)] shrink-0 min-h-[40px] sm:min-h-0"
+                    className="h-10 sm:h-9 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs text-[var(--text-body)] focus:outline-none focus:border-[var(--green-600)] shrink-0 max-w-[200px] min-h-[40px] sm:min-h-0"
                   >
                     <option value="all">All Doctors</option>
                     {doctors.map((d) => (
@@ -1469,6 +1455,8 @@ export default function ReceptionPage() {
                   <SearchInput
                     value={followUpSearch}
                     onChange={setFollowUpSearch}
+                    onClear={() => setFollowUpSearch('')}
+                    clearLabel="Clear follow-up search"
                     placeholder="Search patient, phone, UHID, doctor..."
                     className="w-full sm:w-56"
                   />
@@ -1535,24 +1523,43 @@ export default function ReceptionPage() {
             </div>
 
             {/* List of Follow-up Appointments */}
+            {remindersError && serverReminders.length === 0 && (
+              <div
+                role="alert"
+                className="mb-3 rounded-[var(--r-control)] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-text)] flex items-center justify-between gap-2"
+              >
+                <span>Shared follow-up reminder sync is temporarily unavailable across desks.</span>
+                <Button size="sm" variant="secondary" icon={<RefreshCw size={12} />} onClick={() => refetchReminders()}>
+                  Retry Sync
+                </Button>
+              </div>
+            )}
+
             {filteredFollowUps.length === 0 ? (
               <EmptyState
                 icon={<CalendarClock size={22} />}
-                title="No follow-up appointments found"
+                title={allFollowUps.length === 0 ? 'No follow-up appointments scheduled' : 'No matching follow-up appointments'}
                 description={
-                  timeframeFilter === 'tomorrow'
-                    ? 'No patient follow-ups scheduled for tomorrow. Check "All" or "+ New Schedule" to book a patient.'
-                    : 'Try changing the filters or schedule a follow-up consultation.'
+                  allFollowUps.length === 0
+                    ? 'When a doctor sets a follow-up date on a prescription, it appears here automatically across all reception desks.'
+                    : timeframeFilter === 'tomorrow'
+                    ? 'No patient follow-ups scheduled for tomorrow. Switch to "All" or book a follow-up.'
+                    : 'Try clearing search or filter criteria.'
                 }
                 action={
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap justify-center">
+                    {followUpSearch.trim() && (
+                      <Button size="sm" variant="secondary" onClick={() => setFollowUpSearch('')}>
+                        Clear Search
+                      </Button>
+                    )}
                     {timeframeFilter !== 'all' && (
                       <Button size="sm" variant="secondary" onClick={() => setTimeframeFilter('all')}>
                         Show All Follow-ups
                       </Button>
                     )}
-                    <Button size="sm" icon={<CalendarClock size={14} />} onClick={() => setIsScheduleModalOpen(true)}>
-                      + Schedule Follow-up
+                    <Button size="sm" variant="primary" icon={<CalendarClock size={14} />} onClick={() => setIsScheduleModalOpen(true)}>
+                      Schedule Follow-up
                     </Button>
                   </div>
                 }
@@ -1560,11 +1567,23 @@ export default function ReceptionPage() {
             ) : (
               <div className="flex flex-col gap-3">
                 {filteredFollowUps.map((item) => {
-                  const rem = reminderStatuses[item.id] || { status: 'pending' as const };
-                  const isSent = rem.status === 'sent';
-                  const isConfirmed = rem.status === 'confirmed';
+                  const rem = reminderStatuses[item.id];
+                  const status = rem?.status || 'pending';
+                  const isSent = status === 'sent';
+                  const isConfirmed = status === 'confirmed';
+                  const isRescheduled = status === 'rescheduled';
+                  const hasOpenedNotSent = Boolean(rem?.opened_at) && status === 'pending';
+                  const isRowUpdating = updatingReminderVisitId === item.id;
                   const formattedPhone = formatPhoneDisplay(item.patientPhone);
                   const displayTiming = formatFollowUpDisplay(item.followUpDate);
+                  const lastSyncStamp = rem?.updated_at
+                    ? new Date(rem.updated_at).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : null;
 
                   return (
                     <div
@@ -1643,37 +1662,52 @@ export default function ReceptionPage() {
                           </span>
                         </div>
 
-                        {/* Reminder Status Pill */}
-                        <div>
+                        {/* Reminder Status Pill & Shared Desk Metadata */}
+                        <div className="space-y-1">
                           {isConfirmed ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-800 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded-full">
                               <UserCheck size={12} /> Confirmed by Patient
                             </span>
                           ) : isSent ? (
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                              <CheckCircle size={12} /> Reminder Sent
-                              {rem.sentAt && (
+                              <CheckCircle size={12} /> Sent
+                              {rem?.sent_at && (
                                 <span className="text-[10px] text-emerald-700/80 font-normal">
-                                  ({new Date(rem.sentAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
+                                  ({new Date(rem.sent_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
                                 </span>
                               )}
                             </span>
+                          ) : isRescheduled ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                              <CalendarClock size={12} /> Rescheduled
+                            </span>
+                          ) : hasOpenedNotSent ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded-full">
+                              <Clock size={12} /> Pending · WhatsApp Opened
+                            </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-600 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded-full">
                               <Clock size={12} /> Pending Reminder
                             </span>
+                          )}
+                          {lastSyncStamp && (
+                            <p className="text-[10px] text-[var(--text-faint)] leading-tight">
+                              Updated {lastSyncStamp}
+                              {rem?.updated_by ? ` · ${rem.updated_by}` : ''}
+                            </p>
                           )}
                         </div>
                       </div>
 
-                      {/* Right Block: 1-Click Interactive Actions */}
+                      {/* Right Block: Interactive Cross-Desk Reminder Actions */}
                       <div className="flex items-center gap-2 flex-wrap xl:flex-nowrap justify-end shrink-0">
-                        {/* Primary WhatsApp Action Button */}
+                        {/* Open WhatsApp Action Button (leaves status pending until staff confirm sending) */}
                         <button
                           type="button"
-                          onClick={() => handleSendWhatsApp(item)}
+                          disabled={isRowUpdating}
+                          onClick={() => handleOpenWhatsApp(item)}
                           className={clsx(
-                            'text-xs font-bold px-3 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer touch-manipulation',
+                            'text-xs font-bold px-3 py-2 min-h-[38px] rounded-lg flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer touch-manipulation disabled:opacity-60',
                             isSent
                               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
                               : 'bg-[#25D366] hover:bg-[#20ba59] text-white'
@@ -1681,15 +1715,34 @@ export default function ReceptionPage() {
                           title="Open WhatsApp with personalized pre-typed reminder"
                         >
                           <Send size={13} />
-                          <span>{isSent ? 'Resend WhatsApp' : 'Send WhatsApp'}</span>
+                          <span>{isSent ? 'Open WhatsApp Again' : 'Open WhatsApp'}</span>
                         </button>
+
+                        {/* Explicit Confirmation Step to Mark Reminder Sent */}
+                        {!isSent && !isConfirmed && (
+                          <button
+                            type="button"
+                            disabled={isRowUpdating}
+                            onClick={() => handleConfirmReminderSent(item)}
+                            className={clsx(
+                              'h-9 px-2.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-60',
+                              hasOpenedNotSent
+                                ? 'bg-[var(--green-900)] text-white hover:bg-[var(--green-800)] shadow-xs'
+                                : 'border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900'
+                            )}
+                            title="Confirm WhatsApp message was sent"
+                          >
+                            <CheckCircle size={13} />
+                            <span>Mark as Sent</span>
+                          </button>
+                        )}
 
                         {/* Customize / Preview Message Button */}
                         <button
                           type="button"
                           onClick={() => openCustomizeModal(item)}
-                          className="text-xs font-semibold px-2.5 py-2 bg-white hover:bg-[var(--bg-canvas)] text-[var(--text-strong)] border border-[var(--line-soft)] rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                          title="Preview and edit personalized message before sending"
+                          className="h-9 text-xs font-semibold px-2.5 bg-white hover:bg-[var(--bg-canvas)] text-[var(--text-strong)] border border-[var(--line-soft)] rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
+                          title="Preview and edit personalized message before opening WhatsApp"
                         >
                           <FileText size={13} />
                           <span>Preview</span>
@@ -1698,7 +1751,8 @@ export default function ReceptionPage() {
                         {/* Direct Native Call Button */}
                         <a
                           href={`tel:${cleanIndianPhone(item.patientPhone)}`}
-                          className="h-8 w-8 rounded-lg border border-[var(--line-soft)] bg-white hover:bg-emerald-50 text-gray-600 hover:text-[var(--green-800)] flex items-center justify-center transition-colors"
+                          className="h-9 w-9 rounded-lg border border-[var(--line-soft)] bg-white hover:bg-emerald-50 text-gray-600 hover:text-[var(--green-800)] flex items-center justify-center transition-colors"
+                          aria-label={`Call ${item.patientName} at ${item.patientPhone}`}
                           title={`Call patient at ${item.patientPhone}`}
                         >
                           <Phone size={13} />
@@ -1711,7 +1765,7 @@ export default function ReceptionPage() {
                             setRescheduleTarget(item);
                             setNewFollowUpDate(item.followUpDate);
                           }}
-                          className="h-8 px-2.5 rounded-lg border border-[var(--line-soft)] bg-white hover:bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-strong)] transition-colors flex items-center gap-1 cursor-pointer"
+                          className="h-9 px-2.5 rounded-lg border border-[var(--line-soft)] bg-white hover:bg-[var(--bg-canvas)] text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text-strong)] transition-colors flex items-center gap-1 cursor-pointer"
                           title="Change follow-up appointment date"
                         >
                           <CalendarClock size={13} />
@@ -1722,11 +1776,15 @@ export default function ReceptionPage() {
                         {!isConfirmed ? (
                           <button
                             type="button"
-                            onClick={() => {
-                              saveReminderStatus(item.id, 'confirmed');
-                              triggerToast(`${item.patientName} confirmed attendance for ${displayTiming}.`);
-                            }}
-                            className="h-8 px-2 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                            disabled={isRowUpdating}
+                            onClick={() =>
+                              handlePersistReminder(
+                                item.id,
+                                { visitId: item.id, status: 'confirmed', confirmedAt: new Date().toISOString() },
+                                `${item.patientName} confirmed attendance for ${displayTiming}.`
+                              )
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-60"
                             title="Mark patient confirmed"
                           >
                             <Check size={13} />
@@ -1735,11 +1793,15 @@ export default function ReceptionPage() {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              saveReminderStatus(item.id, 'sent');
-                              triggerToast(`Reset confirmation status for ${item.patientName}.`);
-                            }}
-                            className="h-8 px-2 rounded-lg border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 text-xs font-medium transition-colors cursor-pointer"
+                            disabled={isRowUpdating}
+                            onClick={() =>
+                              handlePersistReminder(
+                                item.id,
+                                { visitId: item.id, status: 'sent' },
+                                `Reset confirmation status for ${item.patientName}.`
+                              )
+                            }
+                            className="h-9 px-2.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-600 hover:bg-gray-100 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60"
                             title="Reset confirmation"
                           >
                             <span>Undo</span>
@@ -1756,41 +1818,22 @@ export default function ReceptionPage() {
       )}
 
       {/* ========================================================================= */}
-      {/* MODAL 1: PREVIEW & CUSTOMIZE WHATSAPP REMINDER */}
+      {/* DIALOG 1: PREVIEW & CUSTOMIZE WHATSAPP REMINDER */}
       {/* ========================================================================= */}
-      {previewTarget && (
-        <div
-          onClick={() => setPreviewTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fadeIn"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-[var(--line-soft)] shadow-2xl max-w-lg w-full p-5 space-y-4 animate-scaleUp"
-          >
-            <div className="flex items-center justify-between border-b border-[var(--line-soft)] pb-3">
-              <div className="flex items-center gap-2">
-                <span className="h-8 w-8 rounded-full bg-[#25D366]/20 text-[#128C7E] flex items-center justify-center font-bold">
-                  <Send size={15} />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--text-strong)] leading-tight">
-                    Personalized WhatsApp Reminder Preview
-                  </h3>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Review and customize clinical notes before opening WhatsApp
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewTarget(null)}
-                className="text-gray-400 hover:text-gray-600 p-1 rounded-md cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Target Patient Badge */}
+      <Dialog
+        open={Boolean(previewTarget)}
+        onClose={() => setPreviewTarget(null)}
+        title="Personalized WhatsApp Reminder Preview"
+        description="Review and customize clinical notes before opening WhatsApp (status updates when you Mark as Sent)."
+        maxWidth="lg"
+        headerSlot={
+          <span className="h-8 w-8 rounded-full bg-[#25D366]/20 text-[#128C7E] flex items-center justify-center font-bold shrink-0">
+            <Send size={15} />
+          </span>
+        }
+      >
+        {previewTarget && (
+          <div className="space-y-4">
             <div className="bg-[var(--bg-canvas)] p-2.5 rounded-xl border border-[var(--line-soft)] flex items-center justify-between text-xs">
               <div>
                 <p className="font-bold text-[var(--text-strong)]">{previewTarget.patientName}</p>
@@ -1804,7 +1847,6 @@ export default function ReceptionPage() {
               </div>
             </div>
 
-            {/* Quick Note Helper Chips */}
             <div>
               <p className="text-[11px] font-semibold text-[var(--text-muted)] mb-1.5">Quick Clinical Presets to Insert:</p>
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1853,24 +1895,20 @@ export default function ReceptionPage() {
               </div>
             </div>
 
-            {/* Editable Message Textarea */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                WhatsApp Message Body (Personalized & Ready to Send):
+              <label htmlFor="wa-preview-body" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+                WhatsApp Message Body:
               </label>
               <textarea
+                id="wa-preview-body"
                 value={customMessage}
                 onChange={(e) => setCustomMessage(e.target.value)}
-                rows={11}
-                className="w-full text-xs font-mono p-3 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] leading-relaxed resize-y bg-slate-50/50"
+                rows={10}
+                className="w-full text-base sm:text-xs font-mono p-3 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] leading-relaxed resize-y bg-slate-50/50"
               />
-              <p className="text-[10px] text-[var(--text-muted)] mt-1">
-                Supports WhatsApp formatting: <code className="text-gray-800">*bold*</code>, <code className="text-gray-800">_italic_</code>.
-              </p>
             </div>
 
-            {/* Action Bar */}
-            <div className="flex items-center justify-between pt-2 border-t border-[var(--line-soft)]">
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--line-soft)] flex-wrap">
               <button
                 type="button"
                 onClick={() => {
@@ -1881,7 +1919,7 @@ export default function ReceptionPage() {
                 className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-700 hover:text-black py-2 px-3 rounded-lg border border-[var(--line-soft)] hover:bg-[var(--bg-canvas)] transition-colors cursor-pointer"
               >
                 {copiedMessage ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                <span>{copiedMessage ? 'Copied to Clipboard!' : 'Copy Message'}</span>
+                <span>{copiedMessage ? 'Copied!' : 'Copy Message'}</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -1891,58 +1929,42 @@ export default function ReceptionPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    handleSendWhatsApp(previewTarget, customMessage);
+                    handleOpenWhatsApp(previewTarget, customMessage);
                     setPreviewTarget(null);
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2 rounded-lg bg-[#25D366] hover:bg-[#20ba59] text-white shadow-xs transition-colors cursor-pointer"
                 >
                   <Send size={14} />
-                  <span>Send via WhatsApp</span>
+                  <span>Open WhatsApp</span>
                 </button>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
 
       {/* ========================================================================= */}
-      {/* MODAL 2: RESCHEDULE FOLLOW-UP DATE */}
+      {/* DIALOG 2: RESCHEDULE FOLLOW-UP DATE */}
       {/* ========================================================================= */}
-      {rescheduleTarget && (
-        <div
-          onClick={() => {
-            if (!isRescheduling) setRescheduleTarget(null);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fadeIn"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-[var(--line-soft)] shadow-2xl max-w-md w-full p-5 space-y-4 animate-scaleUp"
-          >
-            <div className="flex items-center justify-between border-b border-[var(--line-soft)] pb-3">
-              <div className="flex items-center gap-2">
-                <span className="h-8 w-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold">
-                  <CalendarClock size={16} />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--text-strong)] leading-tight">
-                    Reschedule Follow-up Appointment
-                  </h3>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Update scheduled consultation date for {rescheduleTarget.patientName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setRescheduleTarget(null)}
-                disabled={isRescheduling}
-                className="text-gray-400 hover:text-gray-600 p-1 rounded-md cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
+      <Dialog
+        open={Boolean(rescheduleTarget)}
+        onClose={() => {
+          if (!isRescheduling) setRescheduleTarget(null);
+        }}
+        preventClose={isRescheduling}
+        title="Reschedule Follow-up Appointment"
+        description={
+          rescheduleTarget ? `Update scheduled consultation date for ${rescheduleTarget.patientName}` : undefined
+        }
+        maxWidth="md"
+        headerSlot={
+          <span className="h-8 w-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold shrink-0">
+            <CalendarClock size={16} />
+          </span>
+        }
+      >
+        {rescheduleTarget && (
+          <div className="space-y-4">
             <div className="bg-[var(--bg-canvas)] p-3 rounded-xl border border-[var(--line-soft)] text-xs space-y-1">
               <p>
                 <strong className="text-[var(--text-strong)]">Patient: </strong>
@@ -1958,11 +1980,8 @@ export default function ReceptionPage() {
               </p>
             </div>
 
-            {/* Quick Date Shift Presets */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1.5">
-                Quick Date Selection:
-              </label>
+              <p className="text-xs font-semibold text-[var(--text-strong)] mb-1.5">Quick Date Selection:</p>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {[
                   { label: 'Tomorrow', days: 1 },
@@ -1970,38 +1989,36 @@ export default function ReceptionPage() {
                   { label: '+7 Days (1 Wk)', days: 7 },
                   { label: '+14 Days (2 Wks)', days: 14 },
                   { label: '+1 Month', days: 30 },
-                ].map((preset) => {
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => {
-                        const d = new Date();
-                        d.setDate(d.getDate() + preset.days);
-                        const y = d.getFullYear();
-                        const m = String(d.getMonth() + 1).padStart(2, '0');
-                        const day = String(d.getDate()).padStart(2, '0');
-                        setNewFollowUpDate(`${y}-${m}-${day}`);
-                      }}
-                      className="text-xs font-medium px-2.5 py-1 rounded-md bg-gray-100 hover:bg-emerald-50 hover:text-emerald-800 border border-gray-200 transition-colors cursor-pointer"
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      const d = new Date();
+                      d.setDate(d.getDate() + preset.days);
+                      const y = d.getFullYear();
+                      const m = String(d.getMonth() + 1).padStart(2, '0');
+                      const day = String(d.getDate()).padStart(2, '0');
+                      setNewFollowUpDate(`${y}-${m}-${day}`);
+                    }}
+                    className="text-xs font-medium px-2.5 py-1.5 rounded-md bg-gray-100 hover:bg-emerald-50 hover:text-emerald-800 border border-gray-200 transition-colors cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Calendar Date Picker Input */}
             <div>
-              <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+              <label htmlFor="reschedule-date-input" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
                 Select New Follow-up Date *
               </label>
               <input
+                id="reschedule-date-input"
                 type="date"
                 value={newFollowUpDate}
                 onChange={(e) => setNewFollowUpDate(e.target.value)}
-                className="w-full text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)]"
+                className="w-full text-base sm:text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)]"
               />
               {newFollowUpDate && (
                 <p className="text-[11px] text-[var(--green-800)] font-semibold mt-1">
@@ -2011,233 +2028,209 @@ export default function ReceptionPage() {
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setRescheduleTarget(null)}
-                disabled={isRescheduling}
-              >
+              <Button variant="secondary" size="sm" onClick={() => setRescheduleTarget(null)} disabled={isRescheduling}>
                 Cancel
               </Button>
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="sm"
                 onClick={handleConfirmReschedule}
                 disabled={!newFollowUpDate || isRescheduling}
-                className="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2 rounded-lg bg-[var(--green-900)] hover:bg-[var(--green-800)] text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                loading={isRescheduling}
               >
                 {isRescheduling ? 'Saving...' : 'Save Reschedule'}
-              </button>
+              </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
 
       {/* ========================================================================= */}
-      {/* MODAL 3: SCHEDULE NEW FOLLOW-UP APPOINTMENT */}
+      {/* DIALOG 3: SCHEDULE NEW FOLLOW-UP APPOINTMENT */}
       {/* ========================================================================= */}
-      {isScheduleModalOpen && (
-        <div
-          onClick={() => {
-            if (!isCreatingSchedule) setIsScheduleModalOpen(false);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fadeIn"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-[var(--line-soft)] shadow-2xl max-w-md w-full p-5 space-y-4 animate-scaleUp"
-          >
-            <div className="flex items-center justify-between border-b border-[var(--line-soft)] pb-3">
-              <div className="flex items-center gap-2">
-                <span className="h-8 w-8 rounded-full bg-[var(--sage-100)] text-[var(--green-900)] flex items-center justify-center font-bold">
-                  <CalendarClock size={16} />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-[var(--text-strong)] leading-tight">
-                    Schedule Patient Follow-up
-                  </h3>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Create a scheduled follow-up consultation in the hospital roster
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsScheduleModalOpen(false)}
-                disabled={isCreatingSchedule}
-                className="text-gray-400 hover:text-gray-600 p-1 rounded-md cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
+      <Dialog
+        open={isScheduleModalOpen}
+        onClose={() => {
+          if (!isCreatingSchedule) setIsScheduleModalOpen(false);
+        }}
+        preventClose={isCreatingSchedule}
+        title="Schedule Patient Follow-up"
+        description="Create a scheduled follow-up consultation in the hospital roster."
+        maxWidth="md"
+        headerSlot={
+          <span className="h-8 w-8 rounded-full bg-[var(--sage-100)] text-[var(--green-900)] flex items-center justify-center font-bold shrink-0">
+            <CalendarClock size={16} />
+          </span>
+        }
+      >
+        <form onSubmit={handleCreateNewSchedule} className="space-y-3.5">
+          <div>
+            <label htmlFor="schedule-patient-select" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+              Select Patient *
+            </label>
+            <select
+              id="schedule-patient-select"
+              required
+              value={newSchedulePatientId}
+              onChange={(e) => setNewSchedulePatientId(e.target.value)}
+              className="w-full text-base sm:text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] bg-white"
+            >
+              <option value="">-- Choose Patient --</option>
+              {patients.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.uhid}) · {p.phone}
+                </option>
+              ))}
+            </select>
+          </div>
 
-            <form onSubmit={handleCreateNewSchedule} className="space-y-3.5">
-              {/* Patient Selection */}
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                  Select Patient *
-                </label>
-                <select
-                  required
-                  value={newSchedulePatientId}
-                  onChange={(e) => setNewSchedulePatientId(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] bg-white"
-                >
-                  <option value="">-- Choose Patient --</option>
-                  {patients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.uhid}) · {p.phone}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          <div>
+            <label htmlFor="schedule-doctor-select" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+              Select Consulting Doctor *
+            </label>
+            <select
+              id="schedule-doctor-select"
+              required
+              value={newScheduleDoctorId}
+              onChange={(e) => setNewScheduleDoctorId(e.target.value)}
+              className="w-full text-base sm:text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] bg-white"
+            >
+              <option value="">-- Choose Doctor --</option>
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.full_name} ({d.specialization} · {d.consultation_room})
+                </option>
+              ))}
+            </select>
+          </div>
 
-              {/* Doctor Selection */}
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                  Select Consulting Doctor *
-                </label>
-                <select
-                  required
-                  value={newScheduleDoctorId}
-                  onChange={(e) => setNewScheduleDoctorId(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] bg-white"
-                >
-                  <option value="">-- Choose Doctor --</option>
-                  {doctors.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.full_name} ({d.specialization} · {d.consultation_room})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Follow-up Date */}
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                  Follow-up Date *
-                </label>
-                <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
-                  {[
-                    { label: 'Tomorrow', days: 1 },
-                    { label: '+3 Days', days: 3 },
-                    { label: '+7 Days', days: 7 },
-                    { label: '+14 Days', days: 14 },
-                  ].map((p) => (
-                    <button
-                      key={p.label}
-                      type="button"
-                      onClick={() => {
-                        const d = new Date();
-                        d.setDate(d.getDate() + p.days);
-                        const y = d.getFullYear();
-                        const m = String(d.getMonth() + 1).padStart(2, '0');
-                        const day = String(d.getDate()).padStart(2, '0');
-                        setNewScheduleDate(`${y}-${m}-${day}`);
-                      }}
-                      className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-gray-100 hover:bg-emerald-50 hover:text-emerald-800 border border-gray-200 transition-colors cursor-pointer"
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="date"
-                  required
-                  value={newScheduleDate}
-                  onChange={(e) => setNewScheduleDate(e.target.value)}
-                  className="w-full text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)]"
-                />
-              </div>
-
-              {/* Doctor Clinical Advice / Instructions */}
-              <div>
-                <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                  Doctor Advice / Clinical Guidelines (Optional)
-                </label>
-                <textarea
-                  value={newScheduleInstructions}
-                  onChange={(e) => setNewScheduleInstructions(e.target.value)}
-                  placeholder="e.g. Review fasting blood sugar & repeat lipid profile report."
-                  rows={2}
-                  className="w-full text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  type="button"
-                  onClick={() => setIsScheduleModalOpen(false)}
-                  disabled={isCreatingSchedule}
-                >
-                  Cancel
-                </Button>
+          <div>
+            <label htmlFor="schedule-date-input" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+              Follow-up Date *
+            </label>
+            <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
+              {[
+                { label: 'Tomorrow', days: 1 },
+                { label: '+3 Days', days: 3 },
+                { label: '+7 Days', days: 7 },
+                { label: '+14 Days', days: 14 },
+              ].map((p) => (
                 <button
-                  type="submit"
-                  disabled={!newSchedulePatientId || !newScheduleDoctorId || !newScheduleDate || isCreatingSchedule}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold px-4 py-2 rounded-lg bg-[var(--green-900)] hover:bg-[var(--green-800)] text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                  key={p.label}
+                  type="button"
+                  onClick={() => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + p.days);
+                    const y = d.getFullYear();
+                    const m = String(d.getMonth() + 1).padStart(2, '0');
+                    const day = String(d.getDate()).padStart(2, '0');
+                    setNewScheduleDate(`${y}-${m}-${day}`);
+                  }}
+                  className="text-[11px] font-medium px-2 py-1 rounded-md bg-gray-100 hover:bg-emerald-50 hover:text-emerald-800 border border-gray-200 transition-colors cursor-pointer"
                 >
-                  {isCreatingSchedule ? 'Saving...' : 'Book Follow-up'}
+                  {p.label}
                 </button>
-              </div>
-            </form>
+              ))}
+            </div>
+            <input
+              id="schedule-date-input"
+              type="date"
+              required
+              value={newScheduleDate}
+              onChange={(e) => setNewScheduleDate(e.target.value)}
+              className="w-full text-base sm:text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)]"
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label htmlFor="schedule-instructions-input" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
+              Doctor Advice / Clinical Guidelines (Optional)
+            </label>
+            <textarea
+              id="schedule-instructions-input"
+              value={newScheduleInstructions}
+              onChange={(e) => setNewScheduleInstructions(e.target.value)}
+              placeholder="e.g. Review fasting blood sugar & repeat lipid profile report."
+              rows={2}
+              className="w-full text-base sm:text-xs p-2.5 rounded-xl border border-[var(--line-soft)] focus:outline-none focus:border-[var(--green-600)] resize-none"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
+            <Button
+              variant="secondary"
+              size="sm"
+              type="button"
+              onClick={() => setIsScheduleModalOpen(false)}
+              disabled={isCreatingSchedule}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              type="submit"
+              disabled={!newSchedulePatientId || !newScheduleDoctorId || !newScheduleDate || isCreatingSchedule}
+              loading={isCreatingSchedule}
+            >
+              {isCreatingSchedule ? 'Saving...' : 'Book Follow-up'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
 
       {/* ========================================================================= */}
-      {/* OPD DELETE CONFIRMATION MODAL */}
+      {/* OPD DELETE CONFIRMATION DIALOG (Initial focus on safe Cancel button) */}
       {/* ========================================================================= */}
-      {deleteConfirmTarget && (
-        <div
-          onClick={() => {
-            if (!isDeleting) setDeleteConfirmTarget(null);
-          }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs animate-fadeIn"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl border border-[var(--line-soft)] shadow-xl max-w-md w-full p-5 space-y-4 animate-scaleUp"
-          >
-            <div className="flex items-start gap-3.5">
-              <div className="h-10 w-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
-                <Trash2 size={20} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="text-base font-bold text-[var(--text-strong)] leading-snug">
-                  {deleteConfirmTarget.type === 'single'
-                    ? `Delete Visit for ${deleteConfirmTarget.visit?.patientName || 'Patient'}?`
-                    : `Delete ${deleteConfirmTarget.visitIds.length} Patient Visit${deleteConfirmTarget.visitIds.length > 1 ? 's' : ''}?`}
-                </h3>
-                <p className="text-xs text-[var(--text-muted)] mt-1.5 leading-relaxed">
-                  {deleteConfirmTarget.type === 'single' && deleteConfirmTarget.visit ? (
-                    <>
-                      Are you sure you want to delete token{' '}
-                      <strong className="text-[var(--text-strong)]">
-                        #{String(deleteConfirmTarget.visit.token_number).padStart(2, '0')}
-                      </strong>{' '}
-                      for <strong className="text-[var(--text-strong)]">{deleteConfirmTarget.visit.patientName}</strong> (UHID: {deleteConfirmTarget.visit.patientUhid})?
-                    </>
-                  ) : (
-                    <>
-                      Are you sure you want to delete{' '}
-                      <strong className="text-[var(--text-strong)]">
-                        {deleteConfirmTarget.visitIds.length} selected visit{deleteConfirmTarget.visitIds.length > 1 ? 's' : ''}
-                      </strong>{' '}
-                      from the queue?
-                    </>
-                  )}
-                  <br />
-                  <span className="text-rose-600 font-medium block mt-1">
-                    This will remove the record from the OPD Reception Queue and Doctor Queue.
-                  </span>
-                </p>
-              </div>
-            </div>
+      <Dialog
+        open={Boolean(deleteConfirmTarget)}
+        onClose={() => {
+          if (!isDeleting) setDeleteConfirmTarget(null);
+        }}
+        preventClose={isDeleting}
+        initialFocusRef={deleteCancelBtnRef}
+        title={
+          deleteConfirmTarget?.type === 'single'
+            ? `Delete Visit for ${deleteConfirmTarget.visit?.patientName || 'Patient'}?`
+            : `Delete ${deleteConfirmTarget?.visitIds.length || 0} Patient Visit${(deleteConfirmTarget?.visitIds.length || 0) > 1 ? 's' : ''}?`
+        }
+        maxWidth="md"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+            <Trash2 size={18} />
+          </div>
+        }
+      >
+        {deleteConfirmTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              {deleteConfirmTarget.type === 'single' && deleteConfirmTarget.visit ? (
+                <>
+                  Are you sure you want to delete token{' '}
+                  <strong className="text-[var(--text-strong)]">
+                    #{String(deleteConfirmTarget.visit.token_number).padStart(2, '0')}
+                  </strong>{' '}
+                  for <strong className="text-[var(--text-strong)]">{deleteConfirmTarget.visit.patientName}</strong> (UHID:{' '}
+                  {deleteConfirmTarget.visit.patientUhid})?
+                </>
+              ) : (
+                <>
+                  Are you sure you want to delete{' '}
+                  <strong className="text-[var(--text-strong)]">
+                    {deleteConfirmTarget.visitIds.length} selected visit
+                    {deleteConfirmTarget.visitIds.length > 1 ? 's' : ''}
+                  </strong>{' '}
+                  from the queue?
+                </>
+              )}
+              <span className="text-rose-600 font-medium block mt-2">
+                This will remove the record from the OPD Reception Queue and Doctor Queue.
+              </span>
+            </p>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
               <Button
+                ref={deleteCancelBtnRef}
                 variant="secondary"
                 size="sm"
                 onClick={() => {
@@ -2247,23 +2240,20 @@ export default function ReceptionPage() {
               >
                 Cancel
               </Button>
-              <button
-                type="button"
+              <Button
+                variant="danger"
+                size="sm"
+                icon={<Trash2 size={14} />}
                 onClick={executeDelete}
+                loading={isDeleting}
                 disabled={isDeleting}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold px-4 py-2 rounded-[var(--r-control)] bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                {isDeleting ? (
-                  <div className="h-3.5 w-3.5 rounded-full border-2 border-white border-t-transparent animate-spin" />
-                ) : (
-                  <Trash2 size={14} />
-                )}
-                <span>{isDeleting ? 'Deleting...' : 'Confirm Delete'}</span>
-              </button>
+                {isDeleting ? 'Deleting...' : 'Confirm Delete'}
+              </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
     </>
   );
 }

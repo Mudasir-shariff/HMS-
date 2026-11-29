@@ -6,29 +6,22 @@ import {
   Plus,
   X,
   Printer,
-  Save,
   Search,
   CheckCircle,
-  Stethoscope,
-  Share2,
   FileText,
-  Clock,
-  Phone,
-  Calendar,
-  ShieldCheck,
   Check,
   Sparkles,
   Send,
   MessageSquare,
-  AlertCircle,
   Syringe,
   Pill,
-  RefreshCw,
   ChevronDown,
+  AlertTriangle,
+  RotateCcw,
 } from 'lucide-react';
-import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Card, CardHeader, Button, Textarea, Input, StatusPill } from '@/components/ui';
+import { Card, CardHeader, Button, Textarea, Input, Dialog, useToast } from '@/components/ui';
+import { useShellUi } from '@/components/layout';
 import { BrandLogo } from '@/components/ui/brand-logo';
 import {
   useDoctors,
@@ -43,9 +36,9 @@ import { useAuth } from '@/lib/auth/context';
 import { calculateSmartQuantity, generateUUID } from '@/lib/utils/quantity';
 import { createClient } from '@/lib/supabase/client';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
-import { pushPrescriptionToSupabase, pushVisitToSupabase, isSupabaseConfigured, withTimeout } from '@/lib/supabase/sync';
+import { pushPrescriptionToSupabase, isSupabaseConfigured } from '@/lib/supabase/sync';
 import { recordAuditLog } from '@/lib/audit/logger';
-import { CLINICAL_MEDICINES, type ClinicalMedicine } from '@/lib/data/medicines';
+import { CLINICAL_MEDICINES } from '@/lib/data/medicines';
 import type { PrescriptionItem, LabTestOrder, Prescription, Visit } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
@@ -180,15 +173,23 @@ function PrescribeContent() {
     return null;
   }, [prescriptions, visitId, uaid, stayDayNumber, patientId]);
 
-  const doctor = doctors.find((d) => d.id === doctorId) || {
-    id: doctorId,
-    full_name: user?.fullName || 'Dr. Meera Nair',
-    specialization: user?.specialization || 'Cardiology',
-    qualification: user && 'qualification' in user ? String(user.qualification) : 'MBBS, MD (Cardiology)',
-    reg_number: user && 'reg_number' in user ? String(user.reg_number) : 'KMC-48291',
-    consultation_room: user?.consultationRoom || 'OPD Room 102',
-    phone: user?.phone || '+91 98765 00001',
-    opd_timings: '09:00 AM - 01:00 PM',
+  const matchedDoctor = doctors.find((d) => d.id === doctorId);
+  const rawDocName = matchedDoctor?.full_name || user?.fullName;
+  const rawDocSpec = matchedDoctor?.specialization || user?.specialization;
+  const doctor = {
+    id: matchedDoctor?.id || doctorId,
+    full_name: !rawDocName || rawDocName === 'Doctor RK' ? 'Dr. Pruthveesh .R' : rawDocName,
+    specialization:
+      !rawDocSpec || rawDocSpec === 'General Medicine' ? 'Trauma & Joint Replacement Surgeon' : rawDocSpec,
+    qualification:
+      matchedDoctor?.qualification ||
+      (user && 'qualification' in user ? String(user.qualification) : 'M.B.B.S, M.S. (Ortho)'),
+    reg_number:
+      matchedDoctor?.reg_number ||
+      (user && 'reg_number' in user ? String(user.reg_number) : 'KMC No.: 76483'),
+    consultation_room: matchedDoctor?.consultation_room || user?.consultationRoom || 'OPD Room 1',
+    phone: matchedDoctor?.phone || user?.phone || settings?.phone || '',
+    opd_timings: matchedDoctor?.opd_timings || '09:00 AM - 01:00 PM',
   };
 
   const [medicines, setMedicines] = useState<MedicineRow[]>(() => {
@@ -246,8 +247,22 @@ function PrescribeContent() {
     settings.prescription_footer || "Please follow the doctor's advice. Consult the hospital if symptoms worsen."
   );
   const [patientGender, setPatientGender] = useState<'Male' | 'Female' | 'Other'>('Male');
-  const [instructions, setInstructions] = useState('');
-  const [followUp, setFollowUp] = useState('');
+  const savedNotes = existingRx?.notes || activeVisit?.instructions || '';
+  const [instructions, setInstructions] = useState(() =>
+    savedNotes
+      .split(/\r?\n/)
+      .filter(
+        (line) =>
+          !line.startsWith('AVOID: 1. LIFTING') &&
+          !line.startsWith('RESTRICTIONS: NO MASSAGE') &&
+          !line.startsWith('IF ALLERGY: STOP MEDICINES')
+      )
+      .join('\n')
+  );
+  const [includeAvoidStamp, setIncludeAvoidStamp] = useState(() => savedNotes.includes('AVOID: 1. LIFTING'));
+  const [includeNoMassageStamp, setIncludeNoMassageStamp] = useState(() => savedNotes.includes('NO MASSAGE'));
+  const [includeAllergyStamp, setIncludeAllergyStamp] = useState(() => savedNotes.includes('IF ALLERGY:'));
+  const [followUp, setFollowUp] = useState(() => activeVisit?.follow_up_date || '');
   const [showPrintView, setShowPrintView] = useState(false);
   const [savedRxId, setSavedRxId] = useState<string>('');
   const [printLayout, setPrintLayout] = useState<'A4' | 'A5' | 'thermal'>(
@@ -255,6 +270,17 @@ function PrescribeContent() {
   );
   const [queuedPrinterSuccess, setQueuedPrinterSuccess] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [pendingRetryAction, setPendingRetryAction] = useState<'complete' | 'print' | 'printer' | null>(null);
+  const saveLockRef = useRef(false);
+  const toast = useToast();
+  const { setHideMobileBottomNav } = useShellUi();
+
+  // Hide global mobile bottom navigation only while the consultation action bar is active
+  useEffect(() => {
+    setHideMobileBottomNav(!showPrintView);
+    return () => setHideMobileBottomNav(false);
+  }, [showPrintView, setHideMobileBottomNav]);
 
   // Drug inventory search & catalog state
   const [drugSearch, setDrugSearch] = useState('');
@@ -266,23 +292,13 @@ function PrescribeContent() {
   const [showCustomItemModal, setShowCustomItemModal] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customType, setCustomType] = useState<'tablet' | 'capsule' | 'syrup' | 'injection' | 'other'>('injection');
-  const [customUnit, setCustomUnit] = useState('vial');
+  const [customUnit] = useState('vial');
   const [customQty, setCustomQty] = useState(1);
-  const [customMorning, setCustomMorning] = useState(true);
-  const [customAfternoon, setCustomAfternoon] = useState(false);
-  const [customNight, setCustomNight] = useState(false);
-  const [customDays, setCustomDays] = useState(1);
-  const [customRelation, setCustomRelation] = useState<'before_food' | 'after_food'>('after_food');
-
-  const filteredCatalog = useMemo(() => {
-    return drugs.filter((d) => {
-      if (selectedCategory === 'all') return true;
-      if (selectedCategory === 'other') {
-        return !['tablet', 'injection', 'syrup', 'capsule'].includes(d.drug_type);
-      }
-      return d.drug_type === selectedCategory;
-    });
-  }, [drugs, selectedCategory]);
+  const [customMorning] = useState(true);
+  const [customAfternoon] = useState(false);
+  const [customNight] = useState(false);
+  const [customDays] = useState(1);
+  const [customRelation] = useState<'before_food' | 'after_food'>('after_food');
 
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
@@ -454,6 +470,20 @@ function PrescribeContent() {
     (t) => t.toLowerCase().includes(labSearch.toLowerCase()) && !labTests.includes(t)
   );
 
+  function buildCombinedInstructions() {
+    const parts = [instructions.trim()];
+    if (includeAvoidStamp) {
+      parts.push('AVOID: 1. LIFTING, 2. BENDING, 3. ROAD TRAVEL, 4. PROLONGED SITTINGS');
+    }
+    if (includeNoMassageStamp) {
+      parts.push('RESTRICTIONS: NO MASSAGE, NO OINTMENT, NO HOT WATER');
+    }
+    if (includeAllergyStamp) {
+      parts.push('IF ALLERGY: STOP MEDICINES, SEEK MEDICAL ATTENTION, STAT TAB. AVIL');
+    }
+    return parts.filter(Boolean).join('\n');
+  }
+
   async function executeSavePrescription(): Promise<string> {
     const rxId = savedRxId || existingRx?.id || generateUUID();
     const rxItems: PrescriptionItem[] = medicines.map((m) => ({
@@ -483,12 +513,14 @@ function PrescribeContent() {
     const validPatientId = patientId || activePatient?.id || activeVisit?.patient_id || generateUUID();
     const targetVisitId = visitId || activeVisit?.id || (validPatientId && visits.find((v) => v.patient_id === validPatientId && (v.status === 'waiting' || v.status === 'in_consultation'))?.id) || generateUUID();
 
+    const combinedInstructions = buildCombinedInstructions();
+
     const rxPayload: Prescription = {
       id: rxId,
       visit_id: targetVisitId,
       doctor_id: doctorId || user?.doctorId || user?.id || generateUUID(),
       patient_id: validPatientId,
-      notes: instructions,
+      notes: combinedInstructions,
       uaid: uaid || undefined,
       stay_day_number: stayDayNumber,
       items: rxItems,
@@ -496,20 +528,15 @@ function PrescribeContent() {
       created_at: new Date().toISOString(),
     };
 
-    // 1. Immediately save into query cache (zero latency)
-    queryClient.setQueriesData<Prescription[]>({ queryKey: queryKeys.prescriptions.all }, (old) =>
-      old ? [rxPayload, ...old.filter((p) => p.id !== rxId)] : [rxPayload]
-    );
-
-    // 2. Ensure visit record is strictly moved to 'prescribed' in query cache
-    let finalVisitId = targetVisitId;
+    // 1. Ensure visit record payload
+    const finalVisitId = targetVisitId;
     const existing = visits.find((v) => v.id === targetVisitId);
     const updatedVisit: Visit = existing
       ? {
           ...existing,
           status: 'completed' as const,
           follow_up_date: followUp || existing.follow_up_date,
-          instructions: instructions || existing.instructions,
+          instructions: combinedInstructions || existing.instructions,
           updated_at: new Date().toISOString(),
         }
       : {
@@ -520,13 +547,37 @@ function PrescribeContent() {
           token_number: Number(token) || 1,
           status: 'completed' as const,
           follow_up_date: followUp || undefined,
-          instructions: instructions,
+          instructions: combinedInstructions,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
-    finalVisitId = updatedVisit.id;
 
-    // Optimistically update React Query cache for visits (<1ms)
+    // 2. Persist to Supabase BEFORE updating completion status so failures never look saved
+    if (isSupabaseConfigured()) {
+      const supabase = createClient();
+      const updatePayload = {
+        status: 'completed' as const,
+        follow_up_date: followUp || null,
+        instructions: combinedInstructions || null,
+        updated_at: new Date().toISOString(),
+      };
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(finalVisitId)) {
+        const { error: visitErr } = await supabase
+          .from('visits')
+          .update(updatePayload)
+          .eq('id', finalVisitId);
+        if (visitErr) {
+          throw new Error(`Could not update consultation status: ${visitErr.message}`);
+        }
+      }
+
+      await pushPrescriptionToSupabase(rxPayload, { throwOnError: true });
+    }
+
+    // 3. Update local React Query caches and broadcast once persisted
+    queryClient.setQueriesData<Prescription[]>({ queryKey: queryKeys.prescriptions.all }, (old) =>
+      old ? [rxPayload, ...old.filter((p) => p.id !== rxId)] : [rxPayload]
+    );
     queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
       old
         ? old.map((v) =>
@@ -536,35 +587,8 @@ function PrescribeContent() {
           )
         : [updatedVisit]
     );
-    queryClient.setQueriesData<Prescription[]>({ queryKey: queryKeys.prescriptions.all }, (old) =>
-      old ? [rxPayload, ...old.filter((p) => p.id !== rxPayload.id)] : [rxPayload]
-    );
 
-    // Broadcast prescription creation to all terminals (<30ms)
     broadcastChange('prescription_created', { prescription: rxPayload, visit: updatedVisit });
-
-    // 3. Update Supabase visit status to 'completed' immediately so queue reflects completion
-    if (isSupabaseConfigured()) {
-      try {
-        const supabase = createClient();
-        const updatePayload = {
-          status: 'completed' as const,
-          follow_up_date: followUp || null,
-          instructions: instructions || null,
-          updated_at: new Date().toISOString(),
-        };
-        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(finalVisitId)) {
-          await supabase.from('visits').update(updatePayload).eq('id', finalVisitId);
-        }
-      } catch (uErr) {
-        console.warn('Error updating visit status to completed:', uErr);
-      }
-    }
-
-    // Push prescription & items in background
-    pushPrescriptionToSupabase(rxPayload).catch((pErr) => {
-      console.warn('Concurrent pushPrescriptionToSupabase warning:', pErr);
-    });
 
     // Record audit log for prescription creation / update
     recordAuditLog({
@@ -593,48 +617,71 @@ function PrescribeContent() {
   }
 
   async function handleSaveAndPrint() {
-    if (isSaving) return;
+    if (saveLockRef.current || isSaving) return;
+    saveLockRef.current = true;
     setIsSaving(true);
+    setSaveError(null);
+    setPendingRetryAction(null);
     try {
       await executeSavePrescription();
+      toast.success('Prescription saved and ready to print.');
       setShowPrintView(true);
       setTimeout(() => {
         window.print();
       }, 350);
-    } catch (err) {
-      console.error('Save and print error:', err);
-      setShowPrintView(true);
-      setTimeout(() => {
-        window.print();
-      }, 350);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to save prescription. Your entered medicines and notes are still intact.';
+      console.error('Save and print error:', msg);
+      setSaveError(msg);
+      setPendingRetryAction('print');
+      toast.error(msg);
     } finally {
+      saveLockRef.current = false;
       setIsSaving(false);
     }
   }
 
   async function handleSaveOnly() {
-    if (isSaving) return;
+    if (saveLockRef.current || isSaving) return;
+    saveLockRef.current = true;
     setIsSaving(true);
+    setSaveError(null);
+    setPendingRetryAction(null);
     try {
       await executeSavePrescription();
+      toast.success('Consultation saved and marked complete.');
       setShowPrintView(true);
-    } catch (err) {
-      console.error('Save only error:', err);
-      setShowPrintView(true);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to save consultation. Please check connection and retry.';
+      console.error('Save only error:', msg);
+      setSaveError(msg);
+      setPendingRetryAction('complete');
+      toast.error(msg);
     } finally {
+      saveLockRef.current = false;
       setIsSaving(false);
     }
   }
 
   async function handleSendToHospitalPrinter() {
-    if (isSaving) return;
+    if (saveLockRef.current || isSaving) return;
+    saveLockRef.current = true;
     setIsSaving(true);
+    setSaveError(null);
+    setPendingRetryAction(null);
     try {
       await executeSavePrescription();
       const printerName = settings?.default_printer || 'Hospital Network Printer';
+      toast.success(`Prescription queued for ${printerName}.`);
       setQueuedPrinterSuccess(`Prescription sent to ${printerName}. Printing now at Hospital reception.`);
       setTimeout(() => setQueuedPrinterSuccess(null), 5000);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to send prescription to printer queue. Please retry.';
+      setSaveError(msg);
+      setPendingRetryAction('printer');
+      toast.error(msg);
     } finally {
+      saveLockRef.current = false;
       setIsSaving(false);
     }
   }
@@ -667,7 +714,7 @@ function PrescribeContent() {
         const updatePayload = {
           status: 'completed' as const,
           follow_up_date: followUp || null,
-          instructions: instructions || null,
+          instructions: buildCombinedInstructions() || null,
           updated_at: new Date().toISOString(),
         };
         if (targetId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(targetId)) {
@@ -736,7 +783,7 @@ function PrescribeContent() {
       `Doctor: ${doctor.full_name} (${doctor.specialization})\n\n` +
       `Medicines:\n` +
       medicines.map((m) => `• ${m.name} - ${m.morning ? '1' : '0'}-${m.afternoon ? '1' : '0'}-${m.night ? '1' : '0'} (${m.relation === 'before_food' ? 'Before food' : 'After food'}) x ${m.days} days`).join('\n') +
-      `\n\nAdvice: ${instructions}\n` +
+      `\n\nAdvice: ${buildCombinedInstructions().replace(/\n/g, ' | ')}\n` +
       (followUp ? `Follow-up on: ${new Date(followUp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}\n` : '') +
       `Get well soon!`
     );
@@ -935,33 +982,34 @@ function PrescribeContent() {
                 </div>
 
                 {/* 2. Patient Details */}
-                <div className="py-1.5 border-b border-dashed border-black text-[10px] space-y-0.5">
-                  <div className="flex justify-between items-baseline">
-                    <span>Patient: <strong>{patientName}</strong></span>
-                    <span>{age}Y / {patientGender}</span>
+                <div className="py-1.5 border-b border-dashed border-black text-[10px] space-y-0.5 avoid-break">
+                  <div className="flex justify-between items-baseline gap-2">
+                    <span className="min-w-0 break-words">Patient: <strong>{patientName}</strong></span>
+                    <span className="shrink-0">{age}Y / {patientGender}</span>
                   </div>
-                  <div className="flex justify-between items-baseline">
-                    <span>UHID: <strong className="font-mono">{uhid}</strong></span>
-                    <span>Mob: {patientPhone || activePatient?.phone || '—'}</span>
+                  <div className="flex justify-between items-baseline gap-2">
+                    <span className="min-w-0 break-words">UHID: <strong className="font-mono">{uhid}</strong></span>
+                    <span className="shrink-0">Mob: {patientPhone || activePatient?.phone || '—'}</span>
                   </div>
-                  <div className="flex justify-between items-baseline text-gray-700 text-[9px]">
+                  <div className="flex justify-between items-baseline text-gray-700 text-[9px] gap-2">
                     <span>Date: {currentDateFormatted}</span>
                     <span>Time: {currentTimeFormatted}</span>
                   </div>
                 </div>
 
                 {/* 3. Doctor Details */}
-                <div className="py-1.5 border-b border-dashed border-black text-[10px]">
+                <div className="py-1.5 border-b border-dashed border-black text-[10px] avoid-break">
                   <div>Doctor: <strong>{doctor.full_name}</strong></div>
                   <div className="text-[9px] text-gray-700">
-                    {doctor.qualification || doctor.specialization || 'MBBS, MD'} | Reg: {doctor.reg_number || 'KMC-48291'}
+                    {doctor.qualification || doctor.specialization || 'MBBS, MD'}
+                    {doctor.reg_number ? ` | Reg: ${doctor.reg_number}` : ''}
                   </div>
                 </div>
 
                 {/* 4. Diagnosis */}
-                <div className="py-1.5 border-b border-dashed border-black text-[10px]">
+                <div className="py-1.5 border-b border-dashed border-black text-[10px] avoid-break">
                   <span className="font-bold uppercase">Diagnosis: </span>
-                  <span className="text-gray-900">{diagnosis || 'Clinical evaluation & symptomatic management'}</span>
+                  <span className="text-gray-900 break-words">{diagnosis || 'Clinical evaluation & symptomatic management'}</span>
                 </div>
 
                 {/* 5. Medicines (Rx) */}
@@ -974,10 +1022,10 @@ function PrescribeContent() {
                       const unit = m.type === 'syrup' ? '1 Bottle' : m.type === 'injection' ? '1 Vial' : '1 Tab';
 
                       return (
-                        <div key={m.id || idx} className="pt-1 text-[10px]">
-                          <div className="flex justify-between font-bold items-baseline">
-                            <span>{idx + 1}. {m.name}</span>
-                            <span>{m.days}d</span>
+                        <div key={m.id || idx} className="pt-1 text-[10px] avoid-break">
+                          <div className="flex justify-between font-bold items-baseline gap-2">
+                            <span className="min-w-0 break-words">{idx + 1}. {m.name}</span>
+                            <span className="shrink-0">{m.days}d</span>
                           </div>
                           <div className="text-[9px] text-gray-700 pl-2">
                             {unit} • Dose: {freq} • {timing}
@@ -998,7 +1046,7 @@ function PrescribeContent() {
                   </div>
                 )}
 
-                {/* 6. Instructions */}
+                {/* 6. Instructions & Orthopedic Stamps */}
                 <div className="py-1.5 border-b border-dashed border-black text-[10px]">
                   <div className="font-bold uppercase text-[9.5px]">INSTRUCTIONS:</div>
                   <div className="text-[9px] text-gray-800 pl-2 space-y-0.5">
@@ -1006,6 +1054,30 @@ function PrescribeContent() {
                       <p key={idx}>{idx + 1}. {line}</p>
                     ))}
                   </div>
+                  {(includeAvoidStamp || includeNoMassageStamp || includeAllergyStamp) && (
+                    <div className="mt-1.5 pt-1.5 border-t border-dotted border-gray-400 space-y-1.5 text-[9px]">
+                      {includeAvoidStamp && (
+                        <div className="border border-black p-1.5">
+                          <div className="font-bold underline mb-0.5">AVOID</div>
+                          <div>1. LIFTING &nbsp; 2. BENDING</div>
+                          <div>3. ROAD TRAVEL &nbsp; 4. PROLONGED SITTINGS</div>
+                        </div>
+                      )}
+                      {includeNoMassageStamp && (
+                        <div className="border border-black p-1.5 font-bold">
+                          <div>☞ NO MASSAGE</div>
+                          <div>☞ NO OINTMENT</div>
+                          <div>☞ NO HOT WATER</div>
+                        </div>
+                      )}
+                      {includeAllergyStamp && (
+                        <div className="border border-black p-1.5 font-bold">
+                          <div className="underline">IF ALLERGY</div>
+                          <div>STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL</div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* 7. Follow Up */}
@@ -1041,10 +1113,9 @@ function PrescribeContent() {
               id="printable-prescription"
               className={`bg-white text-black font-sans mx-auto shadow-md border border-gray-300 ${
                 printLayout === 'A5'
-                  ? 'paper-a5 max-w-[148mm] min-h-[210mm] p-6 text-[11px]'
-                  : 'paper-a4 max-w-[210mm] min-h-[297mm] p-8 sm:p-12 text-xs'
+                  ? 'paper-a5 max-w-[148mm] min-h-[210mm] print:min-h-0 p-6 text-[11px]'
+                  : 'paper-a4 max-w-[210mm] min-h-[297mm] print:min-h-0 p-8 sm:p-12 text-xs'
               }`}
-              style={{ minHeight: printLayout === 'A5' ? '210mm' : '297mm' }}
             >
               {/* 1. Header: Hospital Brand & Info */}
               <div className="flex justify-between items-start pb-2 border-b-2 border-[#134e4a]">
@@ -1094,13 +1165,19 @@ function PrescribeContent() {
               </div>
 
               {/* 3. Doctor Row */}
-              <div className="font-mono text-xs sm:text-[13px] text-gray-900 py-2.5 flex justify-between items-center border-b border-gray-400">
+              <div className="font-mono text-xs sm:text-[13px] text-gray-900 py-2.5 flex justify-between items-start gap-3 border-b border-gray-400">
                 <div>
-                  Doctor: <strong className="font-bold">{doctor.full_name}, {doctor.qualification || doctor.specialization || 'MBBS, MD'}</strong>
+                  Doctor: <strong className="font-bold">{doctor.full_name}</strong>{' '}
+                  <span className="text-[11px] font-semibold">({doctor.qualification || 'M.B.B.S, M.S. (Ortho)'})</span>
+                  {doctor.specialization && (
+                    <span className="block text-[11px] text-gray-700 mt-0.5">{doctor.specialization}</span>
+                  )}
                 </div>
-                <div className="text-right">
-                  Reg. No.: <span className="font-semibold">{doctor.reg_number || 'KMC-48291'}</span>
-                </div>
+                {doctor.reg_number && (
+                  <div className="text-right shrink-0">
+                    <span className="font-semibold">{doctor.reg_number}</span>
+                  </div>
+                )}
               </div>
 
               {/* 4. Diagnosis Block */}
@@ -1130,12 +1207,12 @@ function PrescribeContent() {
                     const unit = m.type === 'syrup' ? '1 Bottle' : m.type === 'injection' ? '1 Vial' : '1 Tab';
 
                     return (
-                      <div key={m.id || idx} className="py-2.5">
-                        <div className="flex justify-between items-baseline">
-                          <span className="font-bold text-black text-sm">
+                      <div key={m.id || idx} className="py-2.5 avoid-break">
+                        <div className="flex justify-between items-baseline gap-3">
+                          <span className="font-bold text-black text-sm min-w-0 break-words">
                             {idx + 1}. {m.name}
                           </span>
-                          <span className="font-semibold text-black text-right">
+                          <span className="font-semibold text-black text-right shrink-0">
                             {m.days} days
                           </span>
                         </div>
@@ -1159,17 +1236,54 @@ function PrescribeContent() {
               )}
 
               {/* 6. Instructions Box */}
-              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px]">
+              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px] avoid-break">
                 <p className="font-bold text-black uppercase mb-1.5">INSTRUCTIONS:</p>
                 <div className="space-y-1 text-gray-800 pl-1 text-[11px] sm:text-xs">
                   {instructionLines.map((line, idx) => (
                     <p key={idx}>{idx + 1}. {line}</p>
                   ))}
                 </div>
+
+                {(includeAvoidStamp || includeNoMassageStamp || includeAllergyStamp) && (
+                  <div className="mt-3 pt-3 border-t border-gray-300 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {includeAvoidStamp && (
+                      <div className="border-2 border-indigo-900 rounded p-2.5 bg-indigo-50/20 text-indigo-950">
+                        <p className="font-extrabold uppercase underline tracking-wider text-xs mb-1">
+                          AVOID
+                        </p>
+                        <ol className="text-[11px] font-bold space-y-0.5 leading-snug">
+                          <li>1. LIFTING</li>
+                          <li>2. BENDING</li>
+                          <li>3. ROAD TRAVEL</li>
+                          <li>4. PROLONGED SITTINGS</li>
+                        </ol>
+                      </div>
+                    )}
+                    {includeNoMassageStamp && (
+                      <div className="border-2 border-indigo-900 rounded p-2.5 bg-indigo-50/20 text-indigo-950 flex flex-col justify-center">
+                        <div className="text-xs font-extrabold space-y-1 tracking-wide">
+                          <p>☞ NO MASSAGE</p>
+                          <p>☞ NO OINTMENT</p>
+                          <p>☞ NO HOT WATER</p>
+                        </div>
+                      </div>
+                    )}
+                    {includeAllergyStamp && (
+                      <div className="border-2 border-red-800 rounded p-2.5 bg-red-50/30 text-red-950 flex flex-col justify-center">
+                        <p className="font-extrabold uppercase underline tracking-wider text-xs mb-1">
+                          IF ALLERGY
+                        </p>
+                        <p className="text-[11px] font-bold leading-snug">
+                          STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* 7. Follow Up Box */}
-              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px]">
+              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px] avoid-break">
                 <p className="font-bold text-black uppercase mb-1">FOLLOW UP:</p>
                 <p className="text-gray-800 pl-1 text-[11px] sm:text-xs">
                   {followUp ? `${followUpFormatted} / return after ${followUpDaysDiff} days` : 'Review as needed / return SOS'}
@@ -1178,14 +1292,14 @@ function PrescribeContent() {
 
               {/* 8. Additional Note */}
               {additionalNote && (
-                <div className="font-mono text-xs sm:text-[13px] text-gray-700 my-2.5 pl-1">
+                <div className="font-mono text-xs sm:text-[13px] text-gray-700 my-2.5 pl-1 avoid-break">
                   <span className="font-semibold">Additional note: </span>
                   <span>{additionalNote}</span>
                 </div>
               )}
 
               {/* 9. Footer & Doctor Signature Block */}
-              <div className="mt-8 pt-3 border-t border-gray-400 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs font-mono">
+              <div className="mt-8 pt-3 border-t border-gray-400 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs font-mono signature-block avoid-break">
                 <div className="text-[10px] sm:text-[11px] text-gray-600 max-w-sm space-y-0.5">
                   <p className="italic">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</p>
                   <p className="text-[9px] text-gray-500 font-sans">Radha Krishna HMS · Engineered by opti-x.in</p>
@@ -1194,7 +1308,8 @@ function PrescribeContent() {
                   <p className="text-[11px] text-gray-700 mb-8 font-semibold">Doctor&apos;s Signature / Seal</p>
                   <p className="font-bold text-sm text-black">{doctor.full_name}</p>
                   <p className="text-[10px] sm:text-[11px] text-gray-700 mt-0.5">
-                    {doctor.qualification || doctor.specialization || 'MBBS, MD'} | Reg. {doctor.reg_number || 'KMC-48291'}
+                    {doctor.qualification || doctor.specialization || 'MBBS, MD'}
+                    {doctor.reg_number ? ` | Reg. ${doctor.reg_number}` : ''}
                   </p>
                 </div>
               </div>
@@ -1208,19 +1323,26 @@ function PrescribeContent() {
   // ────────────────────────────────────────────────────────────────────────────
   // 3. EDIT / PRESCRIBE FORM VIEW (Mobile-Optimized PWA Interface)
   // ────────────────────────────────────────────────────────────────────────────
+  const retryFailedSave = () => {
+    if (pendingRetryAction === 'print') return handleSaveAndPrint();
+    if (pendingRetryAction === 'printer') return handleSendToHospitalPrinter();
+    return handleSaveOnly();
+  };
+
   return (
-    <div className="pb-36 lg:pb-12">
+    <div className="pb-44 sm:pb-32 pb-safe">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-        <div className="flex items-center gap-3">
+        <div className="flex items-start sm:items-center gap-3">
           <button
             type="button"
             onClick={() => router.push('/doctor')}
-            className="h-10 w-10 flex items-center justify-center rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-[var(--text-strong)] hover:bg-[var(--bg-tile)] hover:border-[var(--green-600)] transition-all cursor-pointer shadow-xs shrink-0"
+            className="h-11 px-3 flex items-center justify-center gap-1.5 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-[var(--text-strong)] hover:bg-[var(--bg-tile)] hover:border-[var(--green-600)] transition-all cursor-pointer shadow-xs shrink-0 text-xs font-semibold"
             title="Back to Doctor Queue"
             aria-label="Back to Doctor Queue"
           >
-            <ArrowLeft size={18} />
+            <ArrowLeft size={16} />
+            <span>Queue</span>
           </button>
           <div>
             <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold font-[family-name:var(--font-heading)] text-[var(--text-strong)] tracking-tight leading-tight">
@@ -1237,26 +1359,54 @@ function PrescribeContent() {
           <Button
             variant="secondary"
             size="sm"
-            icon={<CheckCircle size={14} />}
-            onClick={handleSaveOnly}
-            loading={isSaving}
-            disabled={isSaving}
-          >
-            {isSaving ? 'Saving...' : 'Save & Complete'}
-          </Button>
-
-          <Button
-            size="sm"
             icon={<Printer size={14} />}
             onClick={handleSaveAndPrint}
             loading={isSaving}
             disabled={isSaving}
-            className="bg-[var(--green-900)] text-white"
           >
-            {isSaving ? 'Saving...' : 'Save & Print Prescription'}
+            {isSaving ? 'Saving...' : 'Save & Print'}
+          </Button>
+
+          <Button
+            variant="primary"
+            size="sm"
+            icon={<CheckCircle size={14} />}
+            onClick={handleSaveOnly}
+            loading={isSaving}
+            disabled={isSaving}
+            className="font-semibold"
+          >
+            {isSaving ? 'Saving...' : 'Save & Complete'}
           </Button>
         </div>
       </div>
+
+      {/* Persistent Save Failure Alert (retains entered clinical state) */}
+      {saveError && (
+        <div
+          role="alert"
+          className="mb-5 p-4 rounded-[var(--r-tile)] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-xs text-[var(--danger-text)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle size={18} className="text-[var(--danger)] shrink-0 mt-0.5" />
+            <div>
+              <p className="font-bold">Could not save consultation</p>
+              <p className="mt-0.5">{saveError} Your entered diagnosis, medicines, and advice are still preserved below.</p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="danger"
+            icon={<RotateCcw size={14} />}
+            onClick={retryFailedSave}
+            loading={isSaving}
+            disabled={isSaving}
+            className="shrink-0"
+          >
+            Retry Save
+          </Button>
+        </div>
+      )}
 
       {/* Clinical Template Shortcuts */}
       <div className="mb-5 bg-[var(--bg-card)] p-3 sm:p-3.5 rounded-[var(--r-tile)] border border-[var(--line-soft)]">
@@ -1286,23 +1436,27 @@ function PrescribeContent() {
               <FileText size={16} className="text-[var(--green-700)]" />
               Clinical Diagnosis & Assessment
             </h3>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex items-center gap-2 text-xs flex-wrap">
               <span className="text-[var(--text-muted)] font-medium">Patient Gender:</span>
-              {(['Male', 'Female', 'Other'] as const).map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  onClick={() => setPatientGender(g)}
-                  className={clsx(
-                    'px-2.5 py-1 rounded-[var(--r-pill)] text-xs font-semibold transition-all',
-                    patientGender === g
-                      ? 'bg-[var(--green-900)] text-white'
-                      : 'bg-[var(--bg-tile)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
-                  )}
-                >
-                  {g}
-                </button>
-              ))}
+              {(['Male', 'Female', 'Other'] as const).map((g) => {
+                const isSelected = patientGender === g;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => setPatientGender(g)}
+                    className={clsx(
+                      'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold transition-all border cursor-pointer',
+                      isSelected
+                        ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white ring-2 ring-[var(--green-900)]/20 shadow-2xs'
+                        : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                    )}
+                  >
+                    {g}
+                  </button>
+                );
+              })}
             </div>
           </div>
           <Input
@@ -1391,7 +1545,7 @@ function PrescribeContent() {
                     }
                   }}
                   placeholder="Type medicine name (e.g. Paracetamol, Augmentin, Pan 40)..."
-                  className="h-12 w-full rounded-[var(--r-control)] bg-[var(--bg-canvas)] border border-[var(--line-soft)] pl-11 pr-20 text-sm font-medium text-[var(--text-strong)] placeholder:text-[var(--text-faint)] focus:bg-white focus:outline-none focus:border-[var(--green-600)] transition-all shadow-2xs"
+                  className="h-12 w-full rounded-[var(--r-control)] bg-[var(--bg-canvas)] border border-[var(--line-soft)] pl-11 pr-20 text-base sm:text-sm font-medium text-[var(--text-strong)] placeholder:text-[var(--text-faint)] focus:bg-white focus:outline-none focus:border-[var(--green-600)] transition-all shadow-2xs"
                 />
                 <div className="absolute right-2 flex items-center gap-1">
                   {drugSearch && (
@@ -1401,10 +1555,11 @@ function PrescribeContent() {
                         setDrugSearch('');
                         setShowSuggestions(true);
                       }}
-                      className="p-1 text-[var(--text-muted)] hover:text-[var(--text-strong)]"
+                      className="p-2 text-[var(--text-muted)] hover:text-[var(--text-strong)] rounded-full hover:bg-[var(--bg-tile)] cursor-pointer"
+                      aria-label="Clear medicine search"
                       title="Clear search"
                     >
-                      <X size={14} />
+                      <X size={15} />
                     </button>
                   )}
                   <button
@@ -1434,12 +1589,13 @@ function PrescribeContent() {
                       <button
                         key={cat.id}
                         type="button"
+                        aria-pressed={selectedCategory === cat.id}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedCategory(cat.id as any);
                         }}
                         className={clsx(
-                          'px-2.5 py-1 rounded-full text-[11px] font-medium transition-all shrink-0 flex items-center gap-1',
+                          'px-2.5 py-1 min-h-[32px] rounded-full text-[11px] font-medium transition-all shrink-0 flex items-center gap-1 cursor-pointer',
                           selectedCategory === cat.id
                             ? 'bg-[var(--green-900)] text-white shadow-2xs'
                             : 'bg-white text-[var(--text-muted)] border border-[var(--line-soft)] hover:bg-gray-100'
@@ -1535,36 +1691,44 @@ function PrescribeContent() {
             </div>
           </div>
 
-          {/* Modal / Panel for Free-Text Injections or Custom Items (PRD v1.1 Rule) */}
-          {showCustomItemModal && (
-            <div className="mb-4 p-4 rounded-[var(--r-tile)] bg-[var(--sage-100)] border border-[var(--green-600)] text-xs">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2 font-semibold text-[var(--green-900)]">
-                  <Syringe size={16} />
-                  <span>Add Injection or Other Clinical Item (Free-Text Line)</span>
-                </div>
-                <button type="button" onClick={() => setShowCustomItemModal(false)} className="text-[var(--text-muted)]">
-                  <X size={16} />
-                </button>
+          {/* Accessible Dialog for Free-Text Injections or Custom Items */}
+          <Dialog
+            open={showCustomItemModal}
+            onClose={() => setShowCustomItemModal(false)}
+            title="Add Injection or Custom Item"
+            description="Enter a free-text injection, IV fluid, syrup, or clinical item."
+            maxWidth="md"
+            headerSlot={
+              <div className="h-9 w-9 rounded-full bg-[var(--green-100)] text-[var(--green-800)] flex items-center justify-center shrink-0">
+                <Syringe size={18} />
+              </div>
+            }
+          >
+            <div className="space-y-4 text-xs">
+              <div>
+                <label htmlFor="custom-item-name" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
+                  Item Name *
+                </label>
+                <input
+                  id="custom-item-name"
+                  type="text"
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="e.g. Inj. Tetanus Toxoid 0.5ml IM / IV Fluid NS 500ml"
+                  className="h-11 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+                />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">Item Name *</label>
-                  <input
-                    type="text"
-                    value={customName}
-                    onChange={(e) => setCustomName(e.target.value)}
-                    placeholder="e.g. Inj. Tetanus Toxoid 0.5ml IM / IV Fluid NS 500ml"
-                    className="h-9 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-3 text-xs"
-                  />
-                </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">Item Type</label>
+                  <label htmlFor="custom-item-type" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
+                    Item Type
+                  </label>
                   <select
+                    id="custom-item-type"
                     value={customType}
                     onChange={(e) => setCustomType(e.target.value as any)}
-                    className="h-9 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-2 text-xs"
+                    className="h-11 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-2.5 text-base sm:text-xs"
                   >
                     <option value="injection">Injection (Vial / Ampoule)</option>
                     <option value="syrup">Syrup (Bottle)</option>
@@ -1573,33 +1737,38 @@ function PrescribeContent() {
                     <option value="other">Other (Drops, Ointment, Dressing)</option>
                   </select>
                 </div>
-              </div>
 
-              <div className="flex items-center justify-between flex-wrap gap-3 pt-2 border-t border-[var(--green-300)]">
-                <div className="flex items-center gap-3">
-                  <span className="text-[var(--text-muted)]">Quantity:</span>
+                <div>
+                  <label htmlFor="custom-item-qty" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
+                    Quantity ({customType === 'syrup' ? 'bottle' : customUnit})
+                  </label>
                   <input
+                    id="custom-item-qty"
                     type="number"
                     min={1}
                     max={50}
                     value={customQty}
                     onChange={(e) => setCustomQty(Number(e.target.value) || 1)}
-                    className="h-8 w-16 rounded-[var(--r-control)] bg-white text-center border border-[var(--line-soft)] text-xs font-semibold"
+                    className="h-11 w-full rounded-[var(--r-control)] bg-white text-center border border-[var(--line-soft)] text-base sm:text-xs font-semibold"
                   />
-                  <span className="text-[var(--text-faint)] capitalize">({customType === 'syrup' ? '1 bottle default' : customUnit})</span>
-                </div>
-
-                <div className="flex gap-2">
-                  <Button size="sm" variant="secondary" onClick={() => setShowCustomItemModal(false)}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" onClick={handleAddCustomItem}>
-                    Add to Prescription
-                  </Button>
                 </div>
               </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--line-soft)]">
+                <Button size="sm" variant="secondary" onClick={() => setShowCustomItemModal(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={handleAddCustomItem}
+                  disabled={!customName.trim()}
+                >
+                  Add to Prescription
+                </Button>
+              </div>
             </div>
-          )}
+          </Dialog>
 
           {/* Medicine List */}
           {medicines.length === 0 ? (
@@ -1630,70 +1799,77 @@ function PrescribeContent() {
                     <button
                       type="button"
                       onClick={() => removeMedicine(m.id)}
-                      className="h-7 w-7 flex items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)] hover:brightness-95 transition-all"
+                      aria-label={`Remove ${m.name}`}
+                      className="h-8 w-8 flex items-center justify-center rounded-full bg-[var(--danger-bg)] text-[var(--danger)] hover:brightness-95 transition-all cursor-pointer"
                     >
                       <X size={14} />
                     </button>
                   </div>
 
-                  {/* Timing Checkboxes */}
-                  <div className="flex flex-wrap gap-4 mb-3 text-xs">
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={m.morning}
-                        onChange={(e) => updateMedicine(m.id, 'morning', e.target.checked)}
-                        className="accent-[var(--green-900)] h-4 w-4 rounded"
-                      />
-                      <span>Morning</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={m.afternoon}
-                        onChange={(e) => updateMedicine(m.id, 'afternoon', e.target.checked)}
-                        className="accent-[var(--green-900)] h-4 w-4 rounded"
-                      />
-                      <span>Afternoon</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={m.night}
-                        onChange={(e) => updateMedicine(m.id, 'night', e.target.checked)}
-                        className="accent-[var(--green-900)] h-4 w-4 rounded"
-                      />
-                      <span>Night</span>
-                    </label>
+                  {/* Timing Toggle Chips */}
+                  <div className="flex flex-wrap gap-2 mb-3 text-xs">
+                    {(
+                      [
+                        { key: 'morning', label: 'Morning', active: m.morning },
+                        { key: 'afternoon', label: 'Afternoon', active: m.afternoon },
+                        { key: 'night', label: 'Night', active: m.night },
+                      ] as const
+                    ).map((slot) => (
+                      <button
+                        key={slot.key}
+                        type="button"
+                        aria-pressed={slot.active}
+                        onClick={() => updateMedicine(m.id, slot.key, !slot.active)}
+                        className={clsx(
+                          'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all inline-flex items-center gap-1.5 cursor-pointer',
+                          slot.active
+                            ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-2xs ring-2 ring-[var(--green-900)]/15'
+                            : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                        )}
+                      >
+                        {slot.active && <Check size={12} />}
+                        <span>{slot.label}</span>
+                      </button>
+                    ))}
                   </div>
 
                   {/* Food Relation & Days */}
-                  <div className="flex items-center justify-between gap-4 flex-wrap text-xs pt-2 border-t border-[var(--line-soft)]">
-                    <div className="flex gap-4">
-                      {(['before_food', 'after_food'] as const).map((r) => (
-                        <label key={r} className="flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="radio"
-                            name={`rel-${m.id}`}
-                            checked={m.relation === r}
-                            onChange={() => updateMedicine(m.id, 'relation', r)}
-                            className="accent-[var(--green-900)]"
-                          />
-                          <span>{r === 'before_food' ? 'Before Food' : 'After Food'}</span>
-                        </label>
-                      ))}
+                  <div className="flex items-center justify-between gap-3 flex-wrap text-xs pt-2.5 border-t border-[var(--line-soft)]">
+                    <div className="flex gap-2 flex-wrap">
+                      {(['before_food', 'after_food'] as const).map((r) => {
+                        const isSelected = m.relation === r;
+                        return (
+                          <button
+                            key={r}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => updateMedicine(m.id, 'relation', r)}
+                            className={clsx(
+                              'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all cursor-pointer',
+                              isSelected
+                                ? 'bg-[var(--sage-100)] border-[var(--green-700)] text-[var(--green-900)] ring-1 ring-[var(--green-700)]'
+                                : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                            )}
+                          >
+                            {r === 'before_food' ? 'Before Food' : 'After Food'}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div className="flex items-center gap-3">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[var(--text-muted)]">Days:</span>
+                        <label htmlFor={`days-${m.id}`} className="text-[var(--text-muted)]">
+                          Days:
+                        </label>
                         <input
+                          id={`days-${m.id}`}
                           type="number"
                           min={1}
                           max={90}
                           value={m.days}
                           onChange={(e) => updateMedicine(m.id, 'days', Number(e.target.value) || 1)}
-                          className="h-8 w-14 rounded-[var(--r-control)] bg-white text-center border border-[var(--line-soft)] text-xs font-medium"
+                          className="h-9 w-16 rounded-[var(--r-control)] bg-white text-center border border-[var(--line-soft)] text-base sm:text-xs font-medium"
                         />
                       </div>
                       <div className="text-[var(--text-muted)]">
@@ -1717,7 +1893,7 @@ function PrescribeContent() {
               value={labSearch}
               onChange={(e) => setLabSearch(e.target.value)}
               placeholder="Search & order tests (e.g. CBC, Blood Glucose, Lipid, ECG, X-Ray)..."
-              className="h-10 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] pl-9 pr-3 text-xs"
+              className="h-11 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] pl-9 pr-3 text-base sm:text-xs"
             />
           </div>
 
@@ -1765,6 +1941,86 @@ function PrescribeContent() {
         <Card>
           <h3 className="text-[18px] font-medium text-[var(--text-strong)] mb-3">Advice & Follow-Up</h3>
           <div className="flex flex-col gap-4">
+            {/* 1-Click Orthopedic Clinical Stamps */}
+            <div className="bg-[var(--bg-tile)] rounded-[var(--r-tile)] p-3.5 border border-[var(--line-soft)]">
+              <p className="text-xs font-bold text-[var(--text-strong)] mb-2">
+                Quick Prescription Instruction Stamps (Print Directly on Rx)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <button
+                  type="button"
+                  aria-pressed={includeAvoidStamp}
+                  onClick={() => setIncludeAvoidStamp((v) => !v)}
+                  className={clsx(
+                    'text-left p-3 rounded-[var(--r-control)] border-2 transition-all cursor-pointer',
+                    includeAvoidStamp
+                      ? 'bg-[var(--sage-100)] border-[var(--green-800)] text-[var(--green-900)] shadow-xs ring-2 ring-[var(--green-800)]/15'
+                      : 'bg-white border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                  )}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-extrabold uppercase tracking-wide underline">
+                      AVOID Stamp
+                    </span>
+                    <span className="text-[11px] font-bold">
+                      {includeAvoidStamp ? '✓ Added' : '+ Add Stamp'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    1. LIFTING · 2. BENDING · 3. ROAD TRAVEL · 4. PROLONGED SITTINGS
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={includeNoMassageStamp}
+                  onClick={() => setIncludeNoMassageStamp((v) => !v)}
+                  className={clsx(
+                    'text-left p-3 rounded-[var(--r-control)] border-2 transition-all cursor-pointer',
+                    includeNoMassageStamp
+                      ? 'bg-[var(--sage-100)] border-[var(--green-800)] text-[var(--green-900)] shadow-xs ring-2 ring-[var(--green-800)]/15'
+                      : 'bg-white border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                  )}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-extrabold uppercase tracking-wide">
+                      Precaution Stamp
+                    </span>
+                    <span className="text-[11px] font-bold">
+                      {includeNoMassageStamp ? '✓ Added' : '+ Add Stamp'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    ☞ NO MASSAGE · ☞ NO OINTMENT · ☞ NO HOT WATER
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={includeAllergyStamp}
+                  onClick={() => setIncludeAllergyStamp((v) => !v)}
+                  className={clsx(
+                    'text-left p-3 rounded-[var(--r-control)] border-2 transition-all cursor-pointer',
+                    includeAllergyStamp
+                      ? 'bg-red-50 border-red-700 text-red-900 shadow-xs ring-2 ring-red-700/15'
+                      : 'bg-white border-[var(--line-soft)] text-[var(--text-body)] hover:border-red-400'
+                  )}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs font-extrabold uppercase tracking-wide underline">
+                      Allergy Alert
+                    </span>
+                    <span className="text-[11px] font-bold">
+                      {includeAllergyStamp ? '✓ Added' : '+ Add Stamp'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    IF ALLERGY: STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL
+                  </p>
+                </button>
+              </div>
+            </div>
+
             <Textarea
               label="Clinical Advice / Free-Text Instructions"
               value={instructions}
@@ -1782,69 +2038,106 @@ function PrescribeContent() {
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <label className="text-xs font-semibold text-[var(--text-strong)]">Follow-Up Date</label>
-                <span className="text-[11px] text-[var(--text-muted)]">Sends automated WhatsApp reminder</span>
+                <label htmlFor="rx-followup-date" className="text-xs font-semibold text-[var(--text-strong)]">
+                  Follow-Up Date
+                </label>
+                <span className="text-[11px] text-[var(--text-muted)]">Shared automatically with Reception desk</span>
               </div>
 
               {/* Quick Date Chips */}
-              <div className="flex flex-wrap gap-2 mb-2">
+              <div className="flex flex-wrap gap-2 mb-2.5">
                 {[
                   { label: '+3 Days', days: 3 },
                   { label: '+5 Days', days: 5 },
                   { label: '+7 Days (1 Wk)', days: 7 },
                   { label: '+10 Days', days: 10 },
                   { label: '+14 Days (2 Wks)', days: 14 },
-                ].map((c) => (
-                  <button
-                    key={c.label}
-                    type="button"
-                    onClick={() => setFollowUpInDays(c.days)}
-                    className="text-xs px-2.5 py-1 rounded-[var(--r-pill)] bg-[var(--bg-tile)] hover:bg-[var(--sage-100)] text-[var(--text-body)] font-medium transition-colors"
-                  >
-                    {c.label}
-                  </button>
-                ))}
+                ].map((c) => {
+                  const targetDate = (() => {
+                    const d = new Date();
+                    d.setDate(d.getDate() + c.days);
+                    return d.toISOString().split('T')[0];
+                  })();
+                  const isActive = followUp === targetDate;
+                  return (
+                    <button
+                      key={c.label}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setFollowUpInDays(c.days)}
+                      className={clsx(
+                        'text-xs px-3 py-1.5 min-h-[36px] rounded-[var(--r-pill)] font-semibold border transition-all cursor-pointer',
+                        isActive
+                          ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-2xs'
+                          : 'bg-[var(--bg-tile)] border-[var(--line-soft)] hover:bg-[var(--sage-100)] text-[var(--text-body)]'
+                      )}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
               </div>
 
               <input
+                id="rx-followup-date"
                 type="date"
                 value={followUp}
                 onChange={(e) => setFollowUp(e.target.value)}
-                className="h-10 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-3 text-xs text-[var(--text-body)]"
+                className="h-11 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-3 text-base sm:text-xs text-[var(--text-body)]"
               />
             </div>
           </div>
         </Card>
       </div>
 
-      {/* Mobile Sticky Action Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] p-3 sm:p-4 pb-safe shadow-[var(--shadow-float)]">
-        <div className="max-w-4xl mx-auto flex items-center justify-between gap-3">
-          <div className="hidden sm:block text-xs font-semibold text-[var(--text-strong)]">
-            Token #{String(token).padStart(2, '0')} · <span className="font-normal text-[var(--text-muted)]">{medicines.length} medicines · {labTests.length} tests</span>
-          </div>
+      {/* Consultation Action Bar */}
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] px-3 py-3 sm:p-4 pb-safe shadow-[var(--shadow-float)]">
+        <div className="max-w-4xl mx-auto space-y-2">
+          {saveError && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-[var(--r-control)] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[11px] text-[var(--danger-text)]">
+              <span className="truncate font-medium">Save failed — prescription data preserved.</span>
+              <button
+                type="button"
+                onClick={retryFailedSave}
+                disabled={isSaving}
+                className="font-bold underline shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
-          <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto">
-            <Button
-              variant="secondary"
-              icon={<CheckCircle size={15} />}
-              onClick={handleSaveOnly}
-              loading={isSaving}
-              disabled={isSaving}
-              className="flex-1 sm:flex-initial justify-center min-h-[44px] font-medium"
-            >
-              {isSaving ? 'Saving...' : 'Save & Complete'}
-            </Button>
+          <div className="flex items-center justify-between gap-3">
+            <div className="hidden sm:block text-xs font-semibold text-[var(--text-strong)]">
+              Token #{String(token).padStart(2, '0')} ·{' '}
+              <span className="font-normal text-[var(--text-muted)]">
+                {medicines.length} medicines · {labTests.length} tests
+              </span>
+            </div>
 
-            <Button
-              icon={<Printer size={15} />}
-              onClick={handleSaveAndPrint}
-              loading={isSaving}
-              disabled={isSaving}
-              className="flex-1 sm:flex-initial bg-[var(--green-900)] text-white justify-center min-h-[44px] shadow-sm font-bold"
-            >
-              {isSaving ? 'Saving...' : 'Save & Print Prescription'}
-            </Button>
+            <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto">
+              <Button
+                variant="secondary"
+                icon={<Printer size={15} />}
+                onClick={handleSaveAndPrint}
+                loading={isSaving}
+                disabled={isSaving}
+                className="flex-1 sm:flex-initial justify-center min-h-[46px] font-semibold"
+              >
+                {isSaving ? 'Saving...' : 'Save & Print'}
+              </Button>
+
+              <Button
+                variant="primary"
+                icon={<CheckCircle size={15} />}
+                onClick={handleSaveOnly}
+                loading={isSaving}
+                disabled={isSaving}
+                className="flex-1 sm:flex-initial justify-center min-h-[46px] shadow-sm font-bold"
+              >
+                {isSaving ? 'Saving...' : 'Save & Complete'}
+              </Button>
+            </div>
           </div>
         </div>
       </div>

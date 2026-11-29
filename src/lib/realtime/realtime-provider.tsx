@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
 import { queryKeys } from '@/lib/query/keys';
-import type { Visit, Patient, Prescription, PrescriptionItem } from '@/lib/types/database';
+import type { Visit, Patient, Prescription, PrescriptionItem, FollowUpReminder } from '@/lib/types/database';
 
 export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline';
 
@@ -416,6 +416,41 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       () => {
         setLastSyncedAt(new Date());
         queryClient.invalidateQueries({ queryKey: queryKeys.settings.current });
+      }
+    );
+
+    // ── 9. CROSS-DESK FOLLOW-UP REMINDERS ──
+    channel.on(
+      'broadcast',
+      { event: 'follow_up_reminder_updated' },
+      ({ payload }: any) => {
+        const updated = payload?.reminder as FollowUpReminder | undefined;
+        setLastSyncedAt(new Date());
+        if (updated?.visit_id) {
+          queryClient.setQueryData<FollowUpReminder[]>(
+            queryKeys.followUpReminders.all,
+            (old = []) => {
+              const idx = old.findIndex((r) => r.visit_id === updated.visit_id);
+              if (idx >= 0) {
+                const next = [...old];
+                next[idx] = updated;
+                return next;
+              }
+              return [updated, ...old];
+            }
+          );
+        } else {
+          queryClient.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
+        }
+      }
+    );
+
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'follow_up_reminders' },
+      () => {
+        setLastSyncedAt(new Date());
+        queryClient.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
       }
     );
 

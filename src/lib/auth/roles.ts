@@ -1,5 +1,15 @@
 import type { UserRole } from '@/lib/types/database';
 
+/** Canonical deterministic UUIDs for single-login hospital portal accounts */
+export const SINGLE_LOGIN_IDS = {
+  RECEPTIONIST: '10000000-0000-4000-a000-000000000001',
+  DOCTOR: '20000000-0000-4000-a000-000000000002',
+} as const;
+
+export function isSingleLoginAccountId(id?: string | null): boolean {
+  return id === SINGLE_LOGIN_IDS.RECEPTIONIST || id === SINGLE_LOGIN_IDS.DOCTOR;
+}
+
 /** Pages each role is allowed to access (prefix match) */
 export const ROLE_ALLOWED_PATHS: Record<UserRole, string[]> = {
   admin:       ['/admin', '/reception', '/doctor', '/ip', '/analytics', '/settings'],

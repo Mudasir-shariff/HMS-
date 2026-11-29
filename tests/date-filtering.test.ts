@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isTodayOrWithin24Hours, isToday, isOlderThanDays, getYearMonth, formatMonthName } from '../src/lib/utils/date';
+import { isTodayOrWithin24Hours, isOlderThanDays, getYearMonth, formatMonthName } from '../src/lib/utils/date';
 
 describe('Date utility and 24-hour cycle filtering', () => {
   it('identifies events within the last 24 hours as true', () => {

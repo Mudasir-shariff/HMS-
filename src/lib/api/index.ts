@@ -1,10 +1,10 @@
 import { createClient } from '@/lib/supabase/client';
 import { getLocalAuditLogs } from '@/lib/audit/logger';
+import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
 import type {
   Patient,
   Visit,
   Prescription,
-  PrescriptionItem,
   Doctor,
   User,
   Ward,
@@ -12,6 +12,7 @@ import type {
   Admission,
   HospitalSettings,
   AuditLog,
+  FollowUpReminder,
 } from '@/lib/types/database';
 
 function isValidUUID(id?: string | null): boolean {
@@ -81,11 +82,22 @@ export async function fetchDoctors(): Promise<Doctor[]> {
     for (const doc of docs) {
       const user = profiles.find((p: any) => p.id === doc.user_id || p.id === doc.id);
       const key = doc.id || doc.user_id;
+      const isCanonicalDoc = doc.id === SINGLE_LOGIN_IDS.DOCTOR || doc.user_id === SINGLE_LOGIN_IDS.DOCTOR;
+      const rawName = doc.full_name || user?.full_name;
+      const rawSpec = doc.specialization || user?.specialization;
       doctorMap.set(key, {
         id: doc.id,
         user_id: doc.user_id || doc.id,
-        full_name: doc.full_name || user?.full_name || 'Dr. Consultant',
-        specialization: doc.specialization || user?.specialization || 'General Medicine',
+        full_name:
+          isCanonicalDoc && (!rawName || rawName === 'Doctor RK')
+            ? 'Dr. Pruthveesh .R'
+            : rawName || 'Dr. Consultant',
+        specialization:
+          isCanonicalDoc && (!rawSpec || rawSpec === 'General Medicine')
+            ? 'Trauma & Joint Replacement Surgeon'
+            : rawSpec || 'General Medicine',
+        qualification: isCanonicalDoc ? 'M.B.B.S, M.S. (Ortho)' : doc.qualification || undefined,
+        reg_number: isCanonicalDoc ? 'KMC No.: 76483' : doc.reg_number || undefined,
         consultation_room: doc.consultation_room || user?.consultation_room || 'Room 1',
         consultation_fee: doc.consultation_fee ?? user?.consultation_fee ?? 500,
         opd_timings: doc.opd_timings || user?.opd_timings || '09:00 AM - 01:00 PM',
@@ -136,6 +148,24 @@ export async function fetchDoctors(): Promise<Doctor[]> {
           },
         });
       }
+    }
+
+    if (doctorMap.size === 0) {
+      return [
+        {
+          id: SINGLE_LOGIN_IDS.DOCTOR,
+          user_id: SINGLE_LOGIN_IDS.DOCTOR,
+          full_name: 'Dr. Pruthveesh .R',
+          specialization: 'Trauma & Joint Replacement Surgeon',
+          qualification: 'M.B.B.S, M.S. (Ortho)',
+          reg_number: 'KMC No.: 76483',
+          consultation_room: 'OPD Room 1',
+          consultation_fee: 500,
+          opd_timings: '09:00 AM - 01:00 PM',
+          is_available: true,
+          created_at: new Date().toISOString(),
+        },
+      ];
     }
 
     return Array.from(doctorMap.values());
@@ -195,7 +225,13 @@ export async function fetchVisits(filters?: { doctorId?: string; status?: string
     }
 
     const res = await withTimeout(query);
-    if (!res || res.error || !res.data) return [];
+    if (!res) {
+      throw new Error('Timed out while loading the patient queue.');
+    }
+    if (res.error) {
+      throw new Error(res.error.message || 'Unable to load the patient queue.');
+    }
+    if (!res.data) return [];
 
     return res.data.map((v: any) => ({
       id: v.id,
@@ -209,9 +245,9 @@ export async function fetchVisits(filters?: { doctorId?: string; status?: string
       created_at: v.created_at,
       updated_at: v.updated_at || v.created_at,
     }));
-  } catch (err) {
+  } catch (err: any) {
     console.error('fetchVisits error:', err);
-    return [];
+    throw err instanceof Error ? err : new Error('Unable to load the patient queue.');
   }
 }
 
@@ -417,4 +453,27 @@ export async function fetchDeletedPatients(): Promise<Patient[]> {
     return [];
   }
 }
+
+export async function fetchFollowUpReminders(): Promise<FollowUpReminder[]> {
+  const response = await fetch('/api/follow-ups/reminders', {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+  });
+
+  if (!response.ok) {
+    let message = 'Unable to load shared follow-up reminder status.';
+    try {
+      const payload = await response.json();
+      if (payload?.error) message = payload.error;
+    } catch {
+      // ignore non-json error
+    }
+    throw new Error(message);
+  }
+
+  const data = await response.json();
+  return Array.isArray(data?.reminders) ? (data.reminders as FollowUpReminder[]) : [];
+}
+
 

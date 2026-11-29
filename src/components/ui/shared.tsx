@@ -1,5 +1,8 @@
+'use client';
+
 import { clsx } from 'clsx';
-import { ReactNode } from 'react';
+import { ReactNode, useRef } from 'react';
+import { X } from 'lucide-react';
 
 /* ── Stat tile (nested inside a card) ── */
 
@@ -94,38 +97,73 @@ export function EmptyState({ icon, title, description, action }: EmptyStateProps
 interface SearchInputProps {
   value: string;
   onChange: (value: string) => void;
+  onClear?: () => void;
   placeholder?: string;
   className?: string;
+  id?: string;
+  ariaLabel?: string;
+  clearLabel?: string;
 }
 
-export function SearchInput({ value, onChange, placeholder = 'Search...', className }: SearchInputProps) {
+export function SearchInput({
+  value,
+  onChange,
+  onClear,
+  placeholder = 'Search...',
+  className,
+  id,
+  ariaLabel,
+  clearLabel = 'Clear search',
+}: SearchInputProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
   return (
     <div className={clsx('relative', className)}>
       <svg
-        className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-faint)]"
+        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-faint)]"
         fill="none"
         stroke="currentColor"
         viewBox="0 0 24 24"
         strokeWidth={1.75}
         strokeLinecap="round"
         strokeLinejoin="round"
+        aria-hidden="true"
       >
         <circle cx="11" cy="11" r="8" />
         <line x1="21" y1="21" x2="16.65" y2="16.65" />
       </svg>
       <input
+        ref={inputRef}
+        id={id}
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={ariaLabel || placeholder}
         className={clsx(
-          'h-11 w-full rounded-[var(--r-pill)] bg-white pl-10 pr-4 text-base sm:text-sm',
+          'h-11 w-full rounded-[var(--r-pill)] bg-white pl-10 text-base sm:text-sm',
+          value ? 'pr-10' : 'pr-4',
           'border border-[var(--line-soft)] text-[var(--text-strong)] shadow-2xs',
           'placeholder:text-[var(--text-faint)]',
           'focus:outline-none focus:border-[var(--green-600)] focus:ring-2 focus:ring-[rgba(13,148,136,0.25)]',
           'transition-all duration-150'
         )}
       />
+      {value && (
+        <button
+          type="button"
+          onClick={() => {
+            onChange('');
+            onClear?.();
+            inputRef.current?.focus();
+          }}
+          aria-label={clearLabel}
+          title={clearLabel}
+          className="absolute right-2 top-1/2 -translate-y-1/2 h-7 w-7 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--bg-tile)] transition-colors cursor-pointer"
+        >
+          <X size={14} />
+        </button>
+      )}
     </div>
   );
 }

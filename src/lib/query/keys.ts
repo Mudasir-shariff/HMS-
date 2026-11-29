@@ -38,6 +38,9 @@ export const queryKeys = {
   auditLogs: {
     all: ['audit_logs'] as const,
   },
+  followUpReminders: {
+    all: ['follow_up_reminders'] as const,
+  },
   deletedPatients: {
     all: ['deleted_patients'] as const,
   },

@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Activity, Eye, EyeOff, CheckCircle, Stethoscope, ArrowLeft, ShieldCheck, FileText } from 'lucide-react';
+import { Eye, EyeOff, CheckCircle, Stethoscope, ArrowLeft, ShieldCheck, FileText } from 'lucide-react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { generateUUID } from '@/lib/utils/quantity';
@@ -55,8 +55,14 @@ interface FormState {
 export default function RegisterPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { switchUser } = useAuth();
+  const { user, loading: authLoading, switchUser } = useAuth();
   const { data: existingUsers = [] } = useUserProfiles();
+
+  useEffect(() => {
+    if (!authLoading && (!user || user.role !== 'admin')) {
+      router.replace('/login');
+    }
+  }, [authLoading, user, router]);
 
   const [form, setForm] = useState<FormState>({
     fullName: '',
@@ -124,6 +130,14 @@ export default function RegisterPage() {
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
+  }
+
+  if (authLoading || !user || user.role !== 'admin') {
+    return (
+      <div className="min-h-dvh bg-[var(--bg-canvas)] flex items-center justify-center">
+        <div className="h-8 w-8 rounded-full border-2 border-[var(--green-600)] border-t-transparent animate-spin" />
+      </div>
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -221,11 +235,11 @@ export default function RegisterPage() {
       created_at: new Date().toISOString(),
       ...(form.role === 'doctor'
         ? {
-            specialization: form.specialization,
-            consultation_room: form.consultationRoom,
-            consultation_fee: Number(form.consultationFee) || 500,
-            opd_timings: form.opdTimings,
-          }
+          specialization: form.specialization,
+          consultation_room: form.consultationRoom,
+          consultation_fee: Number(form.consultationFee) || 500,
+          opd_timings: form.opdTimings,
+        }
         : {}),
     };
 
@@ -246,10 +260,10 @@ export default function RegisterPage() {
         phone: cleanPhone,
         ...(form.role === 'doctor'
           ? {
-              specialization: form.specialization,
-              consultation_room: form.consultationRoom,
-              consultation_fee: Number(form.consultationFee) || 500,
-            }
+            specialization: form.specialization,
+            consultation_room: form.consultationRoom,
+            consultation_fee: Number(form.consultationFee) || 500,
+          }
           : {}),
       },
     });
@@ -355,11 +369,10 @@ export default function RegisterPage() {
                     key={r.value}
                     type="button"
                     onClick={() => update('role', r.value as UserRole)}
-                    className={`text-left p-3 rounded-[var(--r-tile)] border transition-all ${
-                      form.role === r.value
+                    className={`text-left p-3 rounded-[var(--r-tile)] border transition-all ${form.role === r.value
                         ? 'border-[var(--green-600)] bg-[var(--sage-100)] ring-1 ring-[var(--green-600)]'
                         : 'border-[var(--line-soft)] bg-white hover:bg-[var(--bg-tile)]'
-                    }`}
+                      }`}
                   >
                     <p className="text-sm font-semibold text-[var(--text-strong)]">{r.label}</p>
                     <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">{r.desc}</p>

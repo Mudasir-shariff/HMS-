@@ -1,3 +1,5 @@
+// Optional feature for billing section - can be skipped if not implemented. 
+// 
 import { describe, it, expect } from 'vitest';
 
 describe('In-Patient Stay & Billing Calculations', () => {

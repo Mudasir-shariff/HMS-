@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { cleanIndianPhone, isValidIndianPhone, formatPhoneDisplay, isValidEmail } from '../src/lib/utils/validation';
-import { recordAuditLog, getLocalAuditLogs } from '../src/lib/audit/logger';
+import { recordAuditLog } from '../src/lib/audit/logger';
 
 describe('Indian Phone Validation & Sanitization', () => {
   it('accepts valid 10-digit Indian mobile numbers starting with 6, 7, 8, or 9', () => {

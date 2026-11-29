@@ -31,15 +31,6 @@ describe('Daily Token Generation Logic', () => {
   });
 
   it('resets token numbers on calendar day rollover (IST)', () => {
-    const getISTDateString = (date: Date) => {
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(date);
-    };
-
     const day1 = '2026-11-02';
     const day2 = '2026-11-03';
 

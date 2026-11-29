@@ -1,8 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Settings, Save, CheckCircle, Hospital, ShieldCheck, Printer, MessageSquare, AlertTriangle, PhoneCall, Mail } from 'lucide-react';
-import { Card, CardHeader, Button, Input, Select, Textarea, Checkbox } from '@/components/ui';
+import { Save, CheckCircle, ShieldCheck, MessageSquare, PhoneCall } from 'lucide-react';
+import { Card, Button, Input, Select, Textarea, Checkbox } from '@/components/ui';
 import { PageHeader } from '@/components/layout';
 import { useHospitalSettings } from '@/lib/query/hooks';
 import { queryKeys } from '@/lib/query/keys';
@@ -18,13 +18,13 @@ export default function SettingsPage() {
     id: 'default',
     hospital_name: 'RADHA KRISHNA HOSPITAL',
     address: 'Main Road, Hospital Circle',
-    phone: '+91 98765 43210',
+    phone: '',
     token_reset_hour: 0,
     ip_hours_per_day: 18,
     prescription_paper_size: 'A4',
     prescription_header: 'RADHA KRISHNA MULTISPECIALITY CARE',
     prescription_footer: "Please follow the doctor's instructions carefully.",
-    default_printer: 'Hospital Reception LaserJet Pro',
+    default_printer: 'Hospital Reception',
     schedule_h_action: 'warn',
     whatsapp_enabled: true,
     whatsapp_template:

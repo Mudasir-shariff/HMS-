@@ -1,36 +1,28 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import {
   Plus,
   Pencil,
   Trash2,
   Shield,
   ShieldCheck,
-  Eye,
-  EyeOff,
-  Search,
   UserCheck,
   UserX,
   Stethoscope,
-  Pill,
   ClipboardList,
   Users,
   RotateCcw,
   AlertTriangle,
-  Check,
-  X,
   Printer,
   Calendar,
   FileText,
   Archive,
   RefreshCw,
-  Clock,
   Lock,
-  History,
 } from 'lucide-react';
 import Link from 'next/link';
-import { Card, CardHeader, Button, StatusPill, SearchInput, Avatar } from '@/components/ui';
+import { Card, CardHeader, Button, StatusPill, SearchInput, Avatar, Dialog, useToast } from '@/components/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query/keys';
 import { PageHeader } from '@/components/layout';
@@ -61,7 +53,7 @@ import { useAuth } from '@/lib/auth/context';
 import { getYearMonth, formatMonthName, isOlderThanDays } from '@/lib/utils/date';
 import { isValidEmail, isValidIndianPhone, cleanIndianPhone, formatPhoneDisplay } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
-import type { Patient, Visit, Prescription, UserRole, AuditLog } from '@/lib/types/database';
+import type { Patient, Visit, Prescription, UserRole } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
 type TabId = 'staff' | 'patients' | 'visits' | 'prescriptions' | 'audit';
@@ -91,6 +83,7 @@ interface DestructiveActionConfig {
 
 export default function AdminPage() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { user: currentUser } = useAuth();
   const { data: users = [] } = useUserProfiles();
   const { data: patients = [] } = usePatients();
@@ -119,6 +112,20 @@ export default function AdminPage() {
 
   // Soft delete target state (moves patient to trash)
   const [softDeleteTarget, setSoftDeleteTarget] = useState<Patient | null>(null);
+
+  // Inline validation errors and focus management refs
+  const [userEditErrors, setUserEditErrors] = useState<{ email?: string; phone?: string }>({});
+  const [patientEditErrors, setPatientEditErrors] = useState<{ name?: string; phone?: string }>({});
+  const [monthlyDeleteError, setMonthlyDeleteError] = useState('');
+
+  const userEmailInputRef = useRef<HTMLInputElement>(null);
+  const userPhoneInputRef = useRef<HTMLInputElement>(null);
+  const patientNameInputRef = useRef<HTMLInputElement>(null);
+  const patientPhoneInputRef = useRef<HTMLInputElement>(null);
+  const monthlyConfirmInputRef = useRef<HTMLInputElement>(null);
+  const softDeleteCancelRef = useRef<HTMLButtonElement>(null);
+  const destructiveCancelRef = useRef<HTMLButtonElement>(null);
+  const monthlyDeleteCancelRef = useRef<HTMLButtonElement>(null);
 
   // Monthly reporting & cleanup state
   const [selectedMonth, setSelectedMonth] = useState<string>('all'); // 'all' or 'YYYY-MM'
@@ -169,14 +176,7 @@ export default function AdminPage() {
 
   // Modals state
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
-  const [deletingUser, setDeletingUser] = useState<UserAccount | null>(null);
-
   const [editingPatient, setEditingPatient] = useState<Patient | null>(null);
-  const [deletingPatient, setDeletingPatient] = useState<Patient | null>(null);
-
-  const [deletingVisitId, setDeletingVisitId] = useState<string | null>(null);
-  const [deletingDrugId, setDeletingDrugId] = useState<string | null>(null);
-  const [deletingRxId, setDeletingRxId] = useState<string | null>(null);
 
   // Filtered staff
   const filteredUsers = users.filter(
@@ -269,14 +269,20 @@ export default function AdminPage() {
     e.preventDefault();
     if (!editingUser) return;
 
+    const errs: { email?: string; phone?: string } = {};
     if (!isValidEmail(editingUser.email)) {
-      alert('Please enter a valid email address.');
-      return;
+      errs.email = 'Please enter a valid email address.';
     }
 
     const cleanPhone = cleanIndianPhone(editingUser.phone);
     if (editingUser.phone && !isValidIndianPhone(cleanPhone)) {
-      alert('Please enter a valid 10-digit Indian mobile number (starts with 6, 7, 8, or 9).');
+      errs.phone = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.';
+    }
+
+    setUserEditErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      if (errs.email) userEmailInputRef.current?.focus();
+      else if (errs.phone) userPhoneInputRef.current?.focus();
       return;
     }
 
@@ -302,6 +308,8 @@ export default function AdminPage() {
     });
     queryClient.invalidateQueries({ queryKey: queryKeys.users.all });
     queryClient.invalidateQueries({ queryKey: queryKeys.doctors.all });
+    toast.success(`Updated account for ${sanitizedUser.full_name}.`);
+    setUserEditErrors({});
     setEditingUser(null);
   }
 
@@ -310,9 +318,19 @@ export default function AdminPage() {
     e.preventDefault();
     if (!editingPatient) return;
 
+    const errs: { name?: string; phone?: string } = {};
+    if (!editingPatient.name.trim()) {
+      errs.name = 'Patient name is required.';
+    }
     const cleanPhone = cleanIndianPhone(editingPatient.phone);
     if (!isValidIndianPhone(cleanPhone)) {
-      alert('Please enter a valid 10-digit Indian mobile number (starts with 6, 7, 8, or 9).');
+      errs.phone = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.';
+    }
+
+    setPatientEditErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      if (errs.name) patientNameInputRef.current?.focus();
+      else if (errs.phone) patientPhoneInputRef.current?.focus();
       return;
     }
 
@@ -333,6 +351,8 @@ export default function AdminPage() {
       new_data: sanitizedPatient,
     });
     queryClient.invalidateQueries({ queryKey: queryKeys.patients.all });
+    toast.success(`Saved updates for ${sanitizedPatient.name}.`);
+    setPatientEditErrors({});
     setEditingPatient(null);
   }
 
@@ -372,33 +392,35 @@ export default function AdminPage() {
 
   // Monthly bulk delete handler
   async function handleExecuteMonthlyDelete() {
+    setMonthlyDeleteError('');
     let targetIds: string[] = [];
     if (deleteMode === 'older30') {
       targetIds = visitsOlderThan30Days.map((v) => v.id);
     } else {
       if (selectedMonth === 'all') {
-        alert('Please select a specific month from the dropdown to delete monthly data.');
+        setMonthlyDeleteError('Select a specific month from the period dropdown before deleting monthly data.');
         return;
       }
       targetIds = visitsForSelectedPeriod.map((v) => v.id);
     }
 
     if (targetIds.length === 0) {
-      alert('No visits found matching this deletion criterion.');
+      setMonthlyDeleteError('No visits found matching this deletion criterion.');
       return;
     }
 
     if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') {
-      alert('Please type DELETE in capital letters to confirm data removal.');
+      setMonthlyDeleteError('Type DELETE in capital letters to confirm data removal.');
+      monthlyConfirmInputRef.current?.focus();
       return;
     }
 
     setIsDeletingMonthlyData(true);
     try {
+      await deleteVisitsFromSupabase(targetIds);
       queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
         old ? old.filter((v) => !targetIds.includes(v.id)) : []
       );
-      await deleteVisitsFromSupabase(targetIds);
       recordAuditLog({
         action: 'VISIT_DELETED',
         entity_type: 'visit',
@@ -408,11 +430,15 @@ export default function AdminPage() {
       });
       await queryClient.invalidateQueries({ queryKey: queryKeys.visits.all });
       await queryClient.invalidateQueries({ queryKey: queryKeys.prescriptions.all });
+      toast.success(`Removed ${targetIds.length} historical visits.`);
       setShowMonthlyDeleteModal(false);
       setDeleteConfirmText('');
-    } catch (err) {
+      setMonthlyDeleteError('');
+    } catch (err: any) {
       console.error('Failed to delete monthly visits:', err);
-      alert('Failed to delete visits from database.');
+      const msg = err?.message || 'Failed to delete visits from database.';
+      setMonthlyDeleteError(msg);
+      toast.error(msg);
     } finally {
       setIsDeletingMonthlyData(false);
     }
@@ -1341,239 +1367,352 @@ export default function AdminPage() {
       )}
       </div>
 
-      {/* ────────────────── MODAL: EDIT USER LOGIN ────────────────── */}
-      {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-lg shadow-[var(--shadow-float)] max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4 border-b pb-3">
-              <h3 className="text-lg font-semibold text-[var(--text-strong)]">Edit Staff Login & Account</h3>
-              <button onClick={() => setEditingUser(null)} className="text-[var(--text-muted)] hover:text-black">
-                <X size={18} />
-              </button>
+      {/* ────────────────── DIALOG: EDIT USER LOGIN ────────────────── */}
+      <Dialog
+        open={Boolean(editingUser)}
+        onClose={() => {
+          setEditingUser(null);
+          setUserEditErrors({});
+        }}
+        title="Edit Staff Login & Account"
+        maxWidth="lg"
+      >
+        {editingUser && (
+          <form onSubmit={handleSaveUserEdit} noValidate className="flex flex-col gap-3.5 text-xs">
+            <div>
+              <label htmlFor="admin-user-name" className="text-[var(--text-muted)] block mb-1">
+                Full Name *
+              </label>
+              <input
+                id="admin-user-name"
+                type="text"
+                value={editingUser.full_name}
+                onChange={(e) => setEditingUser({ ...editingUser, full_name: e.target.value })}
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+                required
+              />
             </div>
 
-            <form onSubmit={handleSaveUserEdit} className="flex flex-col gap-3.5 text-xs">
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Full Name</label>
-                <input
-                  type="text"
-                  value={editingUser.full_name}
-                  onChange={(e) => setEditingUser({ ...editingUser, full_name: e.target.value })}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
-                  required
-                />
-              </div>
+            <div>
+              <label htmlFor="admin-user-email" className="text-[var(--text-muted)] block mb-1">
+                Email (Login ID) *
+              </label>
+              <input
+                ref={userEmailInputRef}
+                id="admin-user-email"
+                type="email"
+                value={editingUser.email}
+                aria-invalid={Boolean(userEditErrors.email)}
+                aria-describedby={userEditErrors.email ? 'admin-user-email-err' : undefined}
+                onChange={(e) => {
+                  setEditingUser({ ...editingUser, email: e.target.value });
+                  setUserEditErrors((p) => ({ ...p, email: undefined }));
+                }}
+                className={clsx(
+                  'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs',
+                  userEditErrors.email ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                )}
+                required
+              />
+              {userEditErrors.email && (
+                <p id="admin-user-email-err" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                  {userEditErrors.email}
+                </p>
+              )}
+            </div>
 
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Email (Login ID)</label>
-                <input
-                  type="email"
-                  value={editingUser.email}
-                  onChange={(e) => setEditingUser({ ...editingUser, email: e.target.value })}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
-                  required
-                />
-              </div>
+            <div>
+              <label htmlFor="admin-user-password" className="text-[var(--text-muted)] block mb-1">
+                Password
+              </label>
+              <input
+                id="admin-user-password"
+                type="text"
+                value={editingUser.password || ''}
+                onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+                placeholder="Set login password"
+              />
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-[var(--text-muted)] block mb-1">Password</label>
-                <input
-                  type="text"
-                  value={editingUser.password || ''}
-                  onChange={(e) => setEditingUser({ ...editingUser, password: e.target.value })}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
-                  placeholder="Set login password"
-                />
+                <label htmlFor="admin-user-role" className="text-[var(--text-muted)] block mb-1">
+                  Role
+                </label>
+                <select
+                  id="admin-user-role"
+                  value={editingUser.role}
+                  onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as UserRole })}
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs capitalize"
+                >
+                  <option value="admin">Super Admin</option>
+                  <option value="doctor">Doctor</option>
+                  <option value="receptionist">Receptionist</option>
+                </select>
               </div>
+              <div>
+                <label htmlFor="admin-user-phone" className="text-[var(--text-muted)] block mb-1">
+                  Phone
+                </label>
+                <input
+                  ref={userPhoneInputRef}
+                  id="admin-user-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  value={editingUser.phone || ''}
+                  aria-invalid={Boolean(userEditErrors.phone)}
+                  aria-describedby={userEditErrors.phone ? 'admin-user-phone-err' : undefined}
+                  onChange={(e) => {
+                    setEditingUser({ ...editingUser, phone: e.target.value.replace(/\D/g, '').slice(0, 10) });
+                    setUserEditErrors((p) => ({ ...p, phone: undefined }));
+                  }}
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
+                  className={clsx(
+                    'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs',
+                    userEditErrors.phone ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                  )}
+                />
+                {userEditErrors.phone && (
+                  <p id="admin-user-phone-err" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                    {userEditErrors.phone}
+                  </p>
+                )}
+              </div>
+            </div>
 
-              <div className="grid grid-cols-2 gap-3">
+            {editingUser.role === 'doctor' && (
+              <div className="bg-[var(--bg-tile)] p-3 rounded-[var(--r-tile)] space-y-2 border">
+                <p className="font-semibold text-[var(--green-700)]">Doctor Differentiation</p>
                 <div>
-                  <label className="text-[var(--text-muted)] block mb-1">Role</label>
-                  <select
-                    value={editingUser.role}
-                    onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as UserRole })}
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs capitalize"
-                  >
-                    <option value="admin">Super Admin</option>
-                    <option value="doctor">Doctor</option>
-                    <option value="receptionist">Receptionist</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-[var(--text-muted)] block mb-1">Phone</label>
+                  <label htmlFor="admin-doc-spec" className="text-[var(--text-muted)] block mb-1">
+                    Specialization
+                  </label>
                   <input
-                    type="tel"
-                    inputMode="numeric"
-                    value={editingUser.phone || ''}
-                    onChange={(e) => setEditingUser({ ...editingUser, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                    maxLength={10}
-                    placeholder="10-digit mobile number"
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
+                    id="admin-doc-spec"
+                    type="text"
+                    value={editingUser.specialization || ''}
+                    onChange={(e) => setEditingUser({ ...editingUser, specialization: e.target.value })}
+                    className="h-10 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
                   />
                 </div>
-              </div>
-
-              {editingUser.role === 'doctor' && (
-                <div className="bg-[var(--bg-tile)] p-3 rounded-[var(--r-tile)] space-y-2 border">
-                  <p className="font-semibold text-[var(--green-700)]">Doctor Differentiation</p>
+                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[var(--text-muted)] block mb-1">Specialization</label>
+                    <label htmlFor="admin-doc-room" className="text-[var(--text-muted)] block mb-1">
+                      Room / Cabin
+                    </label>
                     <input
+                      id="admin-doc-room"
                       type="text"
-                      value={editingUser.specialization || ''}
-                      onChange={(e) => setEditingUser({ ...editingUser, specialization: e.target.value })}
-                      className="h-9 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
+                      value={editingUser.consultation_room || ''}
+                      onChange={(e) => setEditingUser({ ...editingUser, consultation_room: e.target.value })}
+                      className="h-10 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="text-[var(--text-muted)] block mb-1">Room / Cabin</label>
-                      <input
-                        type="text"
-                        value={editingUser.consultation_room || ''}
-                        onChange={(e) => setEditingUser({ ...editingUser, consultation_room: e.target.value })}
-                        className="h-9 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[var(--text-muted)] block mb-1">Fee (₹)</label>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        value={editingUser.consultation_fee || 500}
-                        onChange={(e) => setEditingUser({ ...editingUser, consultation_fee: Number(e.target.value) })}
-                        className="h-9 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
-                      />
-                    </div>
+                  <div>
+                    <label htmlFor="admin-doc-fee" className="text-[var(--text-muted)] block mb-1">
+                      Fee (₹)
+                    </label>
+                    <input
+                      id="admin-doc-fee"
+                      type="number"
+                      inputMode="numeric"
+                      value={editingUser.consultation_fee || 500}
+                      onChange={(e) => setEditingUser({ ...editingUser, consultation_fee: Number(e.target.value) })}
+                      className="h-10 w-full rounded-[var(--r-control)] border px-2 text-base sm:text-xs bg-white"
+                    />
                   </div>
                 </div>
-              )}
-
-              <div className="flex gap-2 pt-3 border-t mt-2">
-                <Button type="submit" className="flex-1 min-h-[44px]">Save Changes</Button>
-                <Button type="button" variant="secondary" onClick={() => setEditingUser(null)} className="flex-1 min-h-[44px]">
-                  Cancel
-                </Button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            )}
 
-      {/* ────────────────── MODAL: EDIT PATIENT ────────────────── */}
-      {editingPatient && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-md shadow-[var(--shadow-float)]">
-            <div className="flex items-center justify-between mb-4 border-b pb-3">
-              <h3 className="text-base font-semibold text-[var(--text-strong)]">Edit Patient Record</h3>
-              <button onClick={() => setEditingPatient(null)}>
-                <X size={18} />
-              </button>
+            <div className="flex gap-2 pt-3 border-t mt-2">
+              <Button type="button" variant="secondary" onClick={() => setEditingUser(null)} className="flex-1 min-h-[44px]">
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" className="flex-1 min-h-[44px]">
+                Save Changes
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* ────────────────── DIALOG: EDIT PATIENT ────────────────── */}
+      <Dialog
+        open={Boolean(editingPatient)}
+        onClose={() => {
+          setEditingPatient(null);
+          setPatientEditErrors({});
+        }}
+        title="Edit Patient Record"
+        maxWidth="md"
+      >
+        {editingPatient && (
+          <form onSubmit={handleSavePatientEdit} noValidate className="flex flex-col gap-3 text-xs">
+            <div>
+              <label htmlFor="admin-patient-name" className="text-[var(--text-muted)] block mb-1">
+                Full Name *
+              </label>
+              <input
+                ref={patientNameInputRef}
+                id="admin-patient-name"
+                type="text"
+                value={editingPatient.name}
+                aria-invalid={Boolean(patientEditErrors.name)}
+                aria-describedby={patientEditErrors.name ? 'admin-patient-name-err' : undefined}
+                onChange={(e) => {
+                  setEditingPatient({ ...editingPatient, name: e.target.value });
+                  setPatientEditErrors((p) => ({ ...p, name: undefined }));
+                }}
+                className={clsx(
+                  'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs',
+                  patientEditErrors.name ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                )}
+                required
+              />
+              {patientEditErrors.name && (
+                <p id="admin-patient-name-err" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                  {patientEditErrors.name}
+                </p>
+              )}
             </div>
 
-            <form onSubmit={handleSavePatientEdit} className="flex flex-col gap-3 text-xs">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[var(--text-muted)] block mb-1">Full Name</label>
+                <label htmlFor="admin-patient-age" className="text-[var(--text-muted)] block mb-1">
+                  Age
+                </label>
                 <input
-                  type="text"
-                  value={editingPatient.name}
-                  onChange={(e) => setEditingPatient({ ...editingPatient, name: e.target.value })}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
+                  id="admin-patient-age"
+                  type="number"
+                  inputMode="numeric"
+                  value={editingPatient.age}
+                  onChange={(e) => setEditingPatient({ ...editingPatient, age: Number(e.target.value) })}
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
                   required
                 />
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[var(--text-muted)] block mb-1">Age</label>
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={editingPatient.age}
-                    onChange={(e) => setEditingPatient({ ...editingPatient, age: Number(e.target.value) })}
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="text-[var(--text-muted)] block mb-1">Phone</label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
-                    value={editingPatient.phone}
-                    onChange={(e) => setEditingPatient({ ...editingPatient, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })}
-                    maxLength={10}
-                    placeholder="10-digit mobile number"
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
-                    required
-                  />
-                </div>
-              </div>
-
               <div>
-                <label className="text-[var(--text-muted)] block mb-1">Conditions / Notes</label>
+                <label htmlFor="admin-patient-phone" className="text-[var(--text-muted)] block mb-1">
+                  Phone *
+                </label>
                 <input
-                  type="text"
-                  value={editingPatient.other_conditions || ''}
-                  onChange={(e) => setEditingPatient({ ...editingPatient, other_conditions: e.target.value })}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs"
+                  ref={patientPhoneInputRef}
+                  id="admin-patient-phone"
+                  type="tel"
+                  inputMode="numeric"
+                  value={editingPatient.phone}
+                  aria-invalid={Boolean(patientEditErrors.phone)}
+                  aria-describedby={patientEditErrors.phone ? 'admin-patient-phone-err' : undefined}
+                  onChange={(e) => {
+                    setEditingPatient({ ...editingPatient, phone: e.target.value.replace(/\D/g, '').slice(0, 10) });
+                    setPatientEditErrors((p) => ({ ...p, phone: undefined }));
+                  }}
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
+                  className={clsx(
+                    'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs',
+                    patientEditErrors.phone ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                  )}
+                  required
                 />
+                {patientEditErrors.phone && (
+                  <p id="admin-patient-phone-err" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                    {patientEditErrors.phone}
+                  </p>
+                )}
               </div>
-
-              <div className="flex gap-2 pt-3 border-t mt-2">
-                <Button type="submit" className="flex-1 min-h-[44px]">Save Patient</Button>
-                <Button type="button" variant="secondary" onClick={() => setEditingPatient(null)} className="flex-1 min-h-[44px]">
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ────────────────── MODAL: SOFT DELETE PATIENT (MOVE TO TRASH) ────────────────── */}
-      {softDeleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-sm shadow-[var(--shadow-float)] text-center">
-            <div className="h-12 w-12 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center mx-auto mb-3">
-              <Archive size={24} />
             </div>
-            <h3 className="text-base font-semibold text-[var(--text-strong)] mb-1">Move to Trash?</h3>
-            <p className="text-xs text-[var(--text-muted)] mb-5 leading-relaxed">
-              Move <strong>{softDeleteTarget.name}</strong> ({softDeleteTarget.uhid}) to Trash? The patient will be hidden from OPD queues but safely kept in the <strong>30-day restore window</strong>.
+
+            <div>
+              <label htmlFor="admin-patient-notes" className="text-[var(--text-muted)] block mb-1">
+                Conditions / Notes
+              </label>
+              <input
+                id="admin-patient-notes"
+                type="text"
+                value={editingPatient.other_conditions || ''}
+                onChange={(e) => setEditingPatient({ ...editingPatient, other_conditions: e.target.value })}
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+              />
+            </div>
+
+            <div className="flex gap-2 pt-3 border-t mt-2">
+              <Button type="button" variant="secondary" onClick={() => setEditingPatient(null)} className="flex-1 min-h-[44px]">
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" className="flex-1 min-h-[44px]">
+                Save Patient
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
+
+      {/* ────────────────── DIALOG: SOFT DELETE PATIENT (Initial focus on safe Cancel) ────────────────── */}
+      <Dialog
+        open={Boolean(softDeleteTarget)}
+        onClose={() => setSoftDeleteTarget(null)}
+        initialFocusRef={softDeleteCancelRef}
+        title="Move Patient to Trash?"
+        maxWidth="sm"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+            <Archive size={18} />
+          </div>
+        }
+      >
+        {softDeleteTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-[var(--text-muted)] leading-relaxed">
+              Move <strong>{softDeleteTarget.name}</strong> ({softDeleteTarget.uhid}) to Trash? The patient will be hidden from OPD queues
+              but safely kept in the <strong>30-day restore window</strong>.
             </p>
-            <div className="flex gap-2">
+            <div className="flex gap-2 pt-2 border-t border-[var(--line-soft)]">
+              <Button ref={softDeleteCancelRef} variant="secondary" className="flex-1" onClick={() => setSoftDeleteTarget(null)}>
+                Cancel
+              </Button>
               <Button variant="danger" className="flex-1 font-semibold" onClick={handleConfirmSoftDelete}>
                 Move to Trash
               </Button>
-              <Button variant="secondary" className="flex-1" onClick={() => setSoftDeleteTarget(null)}>
-                Cancel
-              </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Dialog>
 
-      {/* ────────────────── MODAL: HIGH-SECURITY DESTRUCTIVE ACTION (PURGE / DELETE) ────────────────── */}
-      {destructiveAction && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-md shadow-2xl border border-red-200">
-            <div className="flex items-center gap-3 text-red-600 mb-3">
-              <div className="h-10 w-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-                <AlertTriangle size={22} />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-red-950">{destructiveAction.title}</h3>
-                <p className="text-xs text-red-700 font-medium">Critical Destructive Authorization</p>
-              </div>
-            </div>
-
+      {/* ────────────────── DIALOG: HIGH-SECURITY DESTRUCTIVE ACTION (Initial focus on safe Cancel) ────────────────── */}
+      <Dialog
+        open={Boolean(destructiveAction)}
+        onClose={() => {
+          if (!isExecutingDestructive) {
+            setDestructiveAction(null);
+            setTypedConfirmWord('');
+            setAdminPassword('');
+            setDestructiveError('');
+          }
+        }}
+        preventClose={isExecutingDestructive}
+        initialFocusRef={destructiveCancelRef}
+        title={destructiveAction?.title || 'Confirm Destructive Action'}
+        description="Critical Destructive Authorization"
+        maxWidth="md"
+        className="border-red-200"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+            <AlertTriangle size={18} />
+          </div>
+        }
+      >
+        {destructiveAction && (
+          <div>
             <p className="text-xs text-[var(--text-body)] mb-4 bg-red-50 p-3 rounded-[var(--r-tile)] border border-red-200/70 leading-relaxed">
               {destructiveAction.description}
             </p>
 
             {destructiveError && (
-              <div className="mb-3 p-2.5 bg-red-100 text-red-800 rounded-[var(--r-control)] text-xs font-semibold flex items-center gap-1.5">
+              <div role="alert" className="mb-3 p-2.5 bg-red-100 text-red-800 rounded-[var(--r-control)] text-xs font-semibold flex items-center gap-1.5">
                 <AlertTriangle size={14} className="shrink-0" />
                 <span>{destructiveError}</span>
               </div>
@@ -1581,10 +1720,11 @@ export default function AdminPage() {
 
             <div className="space-y-3.5 mb-5 text-xs">
               <div>
-                <label className="block font-medium text-[var(--text-strong)] mb-1">
+                <label htmlFor="destructive-confirm-word" className="block font-medium text-[var(--text-strong)] mb-1">
                   Type <span className="font-mono font-bold text-red-600">{destructiveAction.confirmWord}</span> in capital letters to confirm:
                 </label>
                 <input
+                  id="destructive-confirm-word"
                   type="text"
                   value={typedConfirmWord}
                   onChange={(e) => {
@@ -1592,17 +1732,17 @@ export default function AdminPage() {
                     setDestructiveError('');
                   }}
                   placeholder={`Type ${destructiveAction.confirmWord}`}
-                  className="h-10 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 font-mono text-sm uppercase bg-white focus:outline-none focus:border-red-500"
-                  autoFocus
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 font-mono text-base sm:text-sm uppercase bg-white focus:outline-none focus:border-red-500"
                 />
               </div>
 
               <div>
-                <label className="block font-medium text-[var(--text-strong)] mb-1 flex items-center gap-1">
+                <label htmlFor="destructive-admin-pass" className="block font-medium text-[var(--text-strong)] mb-1 flex items-center gap-1">
                   <Lock size={12} />
                   Enter Super Admin Password:
                 </label>
                 <input
+                  id="destructive-admin-pass"
                   type="password"
                   value={adminPassword}
                   onChange={(e) => {
@@ -1610,21 +1750,14 @@ export default function AdminPage() {
                     setDestructiveError('');
                   }}
                   placeholder="Super Admin login password"
-                  className="h-10 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-sm bg-white focus:outline-none focus:border-red-500"
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-sm bg-white focus:outline-none focus:border-red-500"
                 />
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex gap-2 pt-2 border-t border-[var(--line-soft)]">
               <Button
-                variant="danger"
-                className="flex-1 font-semibold"
-                disabled={isExecutingDestructive || !typedConfirmWord.trim() || !adminPassword.trim()}
-                onClick={executeDestructiveAction}
-              >
-                {isExecutingDestructive ? 'Authorizing & Deleting...' : `Confirm & ${destructiveAction.confirmWord}`}
-              </Button>
-              <Button
+                ref={destructiveCancelRef}
                 variant="secondary"
                 className="flex-1"
                 disabled={isExecutingDestructive}
@@ -1637,223 +1770,253 @@ export default function AdminPage() {
               >
                 Cancel
               </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {/* ────────────────── MODAL: MONTHLY REPORT ────────────────── */}
-      {showMonthlyReportModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-3xl shadow-[var(--shadow-float)] max-h-[90vh] overflow-y-auto paper-a4">
-            <div className="flex items-center justify-between border-b pb-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-[var(--text-strong)] flex items-center gap-2">
-                  <FileText size={18} className="text-[var(--green-700)]" />
-                  Monthly OPD & Patient Report
-                </h3>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {selectedMonth === 'all' ? 'All Time Database Summary' : formatMonthName(selectedMonth)} · {settings.hospital_name}
-                </p>
-              </div>
-              <button onClick={() => setShowMonthlyReportModal(false)} className="text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer no-print">
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Printable summary card */}
-            <div className="bg-[var(--bg-tile)] p-4 rounded-[var(--r-tile)] border border-[var(--line-soft)] mb-4 text-xs space-y-2">
-              <div className="flex justify-between items-center border-b pb-2">
-                <span className="font-bold text-sm text-[var(--text-strong)]">{settings.hospital_name}</span>
-                <span className="text-[var(--text-muted)]">Generated: {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
-                <div>
-                  <span className="text-[var(--text-muted)]">Total Consultations:</span>
-                  <p className="text-sm font-bold text-[var(--text-strong)]">{monthStats.total}</p>
-                </div>
-                <div>
-                  <span className="text-[var(--text-muted)]">Completed Consultations:</span>
-                  <p className="text-sm font-bold text-[var(--green-700)]">{monthStats.dispensed}</p>
-                </div>
-                <div>
-                  <span className="text-[var(--text-muted)]">Prescriptions Issued:</span>
-                  <p className="text-sm font-bold text-[#8A6520]">{monthStats.prescribed}</p>
-                </div>
-                <div>
-                  <span className="text-[var(--text-muted)]">Active in Queue:</span>
-                  <p className="text-sm font-bold text-[var(--info)]">{monthStats.waiting + monthStats.consulting}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Itemized Table */}
-            <div className="border border-[var(--line-soft)] rounded-[var(--r-tile)] overflow-hidden mb-4 text-xs">
-              <div className="max-h-80 overflow-y-auto print:max-h-none print:overflow-visible">
-                <table className="w-full text-left">
-                  <thead className="bg-[var(--bg-tile)] sticky top-0 border-b border-[var(--line-soft)] text-[var(--text-muted)] text-[11px]">
-                    <tr>
-                      <th className="p-2.5">Token</th>
-                      <th className="p-2.5">Patient Name</th>
-                      <th className="p-2.5">UHID</th>
-                      <th className="p-2.5">Consultant</th>
-                      <th className="p-2.5">Status</th>
-                      <th className="p-2.5 text-right">Date</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--line-soft)]">
-                    {visitsForSelectedPeriod.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="p-4 text-center text-[var(--text-muted)]">
-                          No patient records found for this period.
-                        </td>
-                      </tr>
-                    ) : (
-                      visitsForSelectedPeriod.map((v) => {
-                        const pat = patients.find((p) => p.id === v.patient_id);
-                        const doc = doctors.find((d) => d.id === v.doctor_id || d.user_id === v.doctor_id);
-                        return (
-                          <tr key={v.id} className="hover:bg-[var(--bg-card)] avoid-break">
-                            <td className="p-2.5 font-bold tabular-nums">#{String(v.token_number).padStart(2, '0')}</td>
-                            <td className="p-2.5 font-medium">{pat?.name || 'Patient'}</td>
-                            <td className="p-2.5 font-mono text-[11px]">{pat?.uhid || '—'}</td>
-                            <td className="p-2.5 text-[var(--green-800)]">{doc?.full_name || 'Doctor'}</td>
-                            <td className="p-2.5">
-                              <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-gray-100">
-                                {v.status}
-                              </span>
-                            </td>
-                            <td className="p-2.5 text-right text-[var(--text-muted)] tabular-nums">
-                              {new Date(v.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div className="flex gap-2 no-print">
-              <Button
-                variant="secondary"
-                icon={<Printer size={15} />}
-                onClick={() => window.print()}
-                className="flex-1"
-                title="Print Report on A4 / Letter printer"
-              >
-                Print Report
-              </Button>
-              <Button variant="secondary" onClick={() => setShowMonthlyReportModal(false)} className="flex-1">
-                Close
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ────────────────── MODAL: MONTHLY DATA CLEAN-UP ────────────────── */}
-      {showMonthlyDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-md shadow-[var(--shadow-float)]">
-            <div className="flex items-center gap-3 text-red-600 mb-3">
-              <div className="h-10 w-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-                <AlertTriangle size={20} />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-[var(--text-strong)]">Monthly Data Clean-Up</h3>
-                <p className="text-xs text-[var(--text-muted)]">Permanent database deletion of historical visits</p>
-              </div>
-            </div>
-
-            <div className="space-y-3 mb-4 text-xs">
-              <p className="text-[var(--text-muted)]">
-                Select deletion scope. Prescriptions associated with the selected visits will also be cleaned up.
-              </p>
-
-              <div className="space-y-2 border border-[var(--line-soft)] rounded-[var(--r-control)] p-3 bg-[var(--bg-tile)]">
-                <label className="flex items-start gap-2.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="deleteMode"
-                    checked={deleteMode === 'month'}
-                    onChange={() => setDeleteMode('month')}
-                    className="mt-0.5 accent-[var(--green-900)]"
-                  />
-                  <div>
-                    <span className="font-semibold block text-[var(--text-strong)]">
-                      Delete specific month: {selectedMonth === 'all' ? 'Select a month from dropdown first' : formatMonthName(selectedMonth)}
-                    </span>
-                    <span className="text-[var(--text-muted)] text-[11px]">
-                      {selectedMonth === 'all'
-                        ? 'Disabled: Select a specific month from the period dropdown on the page'
-                        : `${visitsForSelectedPeriod.length} visits found for ${formatMonthName(selectedMonth)}`}
-                    </span>
-                  </div>
-                </label>
-
-                <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-[var(--line-soft)]">
-                  <input
-                    type="radio"
-                    name="deleteMode"
-                    checked={deleteMode === 'older30'}
-                    onChange={() => setDeleteMode('older30')}
-                    className="mt-0.5 accent-[var(--green-900)]"
-                  />
-                  <div>
-                    <span className="font-semibold block text-[var(--text-strong)]">
-                      Purge all records older than 30 days
-                    </span>
-                    <span className="text-[var(--text-muted)] text-[11px]">
-                      {visitsOlderThan30Days.length} visits eligible for purge (&gt;30 days old)
-                    </span>
-                  </div>
-                </label>
-              </div>
-
-              <div className="bg-red-50 p-2.5 rounded-[var(--r-control)] border border-red-200 text-red-800 text-[11px]">
-                <strong className="block mb-0.5">Safety Confirmation:</strong>
-                To prevent accidental deletion, type <strong>DELETE</strong> in the box below to authorize.
-              </div>
-
-              <input
-                type="text"
-                placeholder="Type DELETE to confirm"
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs font-mono uppercase bg-white"
-              />
-            </div>
-
-            <div className="flex gap-2">
               <Button
                 variant="danger"
-                disabled={
-                  deleteConfirmText.trim().toUpperCase() !== 'DELETE' ||
-                  isDeletingMonthlyData ||
-                  (deleteMode === 'month' && (selectedMonth === 'all' || visitsForSelectedPeriod.length === 0)) ||
-                  (deleteMode === 'older30' && visitsOlderThan30Days.length === 0)
-                }
-                onClick={handleExecuteMonthlyDelete}
-                className="flex-1"
+                className="flex-1 font-semibold"
+                loading={isExecutingDestructive}
+                disabled={isExecutingDestructive || !typedConfirmWord.trim() || !adminPassword.trim()}
+                onClick={executeDestructiveAction}
               >
-                {isDeletingMonthlyData ? 'Deleting Data...' : 'Permanently Delete'}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={isDeletingMonthlyData}
-                onClick={() => {
-                  setShowMonthlyDeleteModal(false);
-                  setDeleteConfirmText('');
-                }}
-                className="flex-1"
-              >
-                Cancel
+                {isExecutingDestructive ? 'Authorizing & Deleting...' : `Confirm & ${destructiveAction.confirmWord}`}
               </Button>
             </div>
           </div>
+        )}
+      </Dialog>
+
+      {/* ────────────────── DIALOG: MONTHLY REPORT ────────────────── */}
+      <Dialog
+        open={showMonthlyReportModal}
+        onClose={() => setShowMonthlyReportModal(false)}
+        title="Monthly OPD & Patient Report"
+        description={`${selectedMonth === 'all' ? 'All Time Database Summary' : formatMonthName(selectedMonth)} · ${settings.hospital_name}`}
+        maxWidth="3xl"
+        className="paper-a4"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-[var(--green-100)] text-[var(--green-800)] flex items-center justify-center shrink-0">
+            <FileText size={18} />
+          </div>
+        }
+      >
+        <div>
+          {/* Printable summary card */}
+          <div className="bg-[var(--bg-tile)] p-4 rounded-[var(--r-tile)] border border-[var(--line-soft)] mb-4 text-xs space-y-2">
+            <div className="flex justify-between items-center border-b pb-2">
+              <span className="font-bold text-sm text-[var(--text-strong)]">{settings.hospital_name}</span>
+              <span className="text-[var(--text-muted)]">Generated: {new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+              <div>
+                <span className="text-[var(--text-muted)]">Total Consultations:</span>
+                <p className="text-sm font-bold text-[var(--text-strong)]">{monthStats.total}</p>
+              </div>
+              <div>
+                <span className="text-[var(--text-muted)]">Completed Consultations:</span>
+                <p className="text-sm font-bold text-[var(--green-700)]">{monthStats.dispensed}</p>
+              </div>
+              <div>
+                <span className="text-[var(--text-muted)]">Prescriptions Issued:</span>
+                <p className="text-sm font-bold text-[#8A6520]">{monthStats.prescribed}</p>
+              </div>
+              <div>
+                <span className="text-[var(--text-muted)]">Active in Queue:</span>
+                <p className="text-sm font-bold text-[var(--info)]">{monthStats.waiting + monthStats.consulting}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Itemized Table */}
+          <div className="border border-[var(--line-soft)] rounded-[var(--r-tile)] overflow-hidden mb-4 text-xs">
+            <div className="max-h-80 overflow-y-auto print:max-h-none print:overflow-visible">
+              <table className="w-full text-left">
+                <thead className="bg-[var(--bg-tile)] sticky top-0 border-b border-[var(--line-soft)] text-[var(--text-muted)] text-[11px]">
+                  <tr>
+                    <th className="p-2.5">Token</th>
+                    <th className="p-2.5">Patient Name</th>
+                    <th className="p-2.5">UHID</th>
+                    <th className="p-2.5">Consultant</th>
+                    <th className="p-2.5">Status</th>
+                    <th className="p-2.5 text-right">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--line-soft)]">
+                  {visitsForSelectedPeriod.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-4 text-center text-[var(--text-muted)]">
+                        No patient records found for this period.
+                      </td>
+                    </tr>
+                  ) : (
+                    visitsForSelectedPeriod.map((v) => {
+                      const pat = patients.find((p) => p.id === v.patient_id);
+                      const doc = doctors.find((d) => d.id === v.doctor_id || d.user_id === v.doctor_id);
+                      return (
+                        <tr key={v.id} className="hover:bg-[var(--bg-card)] avoid-break">
+                          <td className="p-2.5 font-bold tabular-nums">#{String(v.token_number).padStart(2, '0')}</td>
+                          <td className="p-2.5 font-medium">{pat?.name || 'Patient'}</td>
+                          <td className="p-2.5 font-mono text-[11px]">{pat?.uhid || '—'}</td>
+                          <td className="p-2.5 text-[var(--green-800)]">{doc?.full_name || 'Doctor'}</td>
+                          <td className="p-2.5">
+                            <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-gray-100">
+                              {v.status}
+                            </span>
+                          </td>
+                          <td className="p-2.5 text-right text-[var(--text-muted)] tabular-nums">
+                            {new Date(v.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="flex gap-2 no-print">
+            <Button
+              variant="secondary"
+              icon={<Printer size={15} />}
+              onClick={() => window.print()}
+              className="flex-1"
+              title="Print Report on A4 / Letter printer"
+            >
+              Print Report
+            </Button>
+            <Button variant="secondary" onClick={() => setShowMonthlyReportModal(false)} className="flex-1">
+              Close
+            </Button>
+          </div>
         </div>
-      )}
+      </Dialog>
+
+      {/* ────────────────── DIALOG: MONTHLY DATA CLEAN-UP (Initial focus on safe Cancel) ────────────────── */}
+      <Dialog
+        open={showMonthlyDeleteModal}
+        onClose={() => {
+          if (!isDeletingMonthlyData) {
+            setShowMonthlyDeleteModal(false);
+            setDeleteConfirmText('');
+            setMonthlyDeleteError('');
+          }
+        }}
+        preventClose={isDeletingMonthlyData}
+        initialFocusRef={monthlyDeleteCancelRef}
+        title="Monthly Data Clean-Up"
+        description="Permanent database deletion of historical visits"
+        maxWidth="md"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+            <AlertTriangle size={18} />
+          </div>
+        }
+      >
+        <div className="space-y-3 mb-4 text-xs">
+          <p className="text-[var(--text-muted)]">
+            Select deletion scope. Prescriptions associated with the selected visits will also be cleaned up.
+          </p>
+
+          <div className="space-y-2 border border-[var(--line-soft)] rounded-[var(--r-control)] p-3 bg-[var(--bg-tile)]">
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="radio"
+                name="deleteMode"
+                checked={deleteMode === 'month'}
+                onChange={() => {
+                  setDeleteMode('month');
+                  setMonthlyDeleteError('');
+                }}
+                className="mt-0.5 accent-[var(--green-900)]"
+              />
+              <div>
+                <span className="font-semibold block text-[var(--text-strong)]">
+                  Delete specific month: {selectedMonth === 'all' ? 'Select a month from dropdown first' : formatMonthName(selectedMonth)}
+                </span>
+                <span className="text-[var(--text-muted)] text-[11px]">
+                  {selectedMonth === 'all'
+                    ? 'Disabled: Select a specific month from the period dropdown on the page'
+                    : `${visitsForSelectedPeriod.length} visits found for ${formatMonthName(selectedMonth)}`}
+                </span>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-2.5 cursor-pointer pt-2 border-t border-[var(--line-soft)]">
+              <input
+                type="radio"
+                name="deleteMode"
+                checked={deleteMode === 'older30'}
+                onChange={() => {
+                  setDeleteMode('older30');
+                  setMonthlyDeleteError('');
+                }}
+                className="mt-0.5 accent-[var(--green-900)]"
+              />
+              <div>
+                <span className="font-semibold block text-[var(--text-strong)]">
+                  Purge all records older than 30 days
+                </span>
+                <span className="text-[var(--text-muted)] text-[11px]">
+                  {visitsOlderThan30Days.length} visits eligible for purge (&gt;30 days old)
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <div className="bg-red-50 p-2.5 rounded-[var(--r-control)] border border-red-200 text-red-800 text-[11px]">
+            <strong className="block mb-0.5">Safety Confirmation:</strong>
+            To prevent accidental deletion, type <strong>DELETE</strong> in the box below to authorize.
+          </div>
+
+          <input
+            ref={monthlyConfirmInputRef}
+            type="text"
+            placeholder="Type DELETE to confirm"
+            value={deleteConfirmText}
+            aria-invalid={Boolean(monthlyDeleteError)}
+            onChange={(e) => {
+              setDeleteConfirmText(e.target.value);
+              setMonthlyDeleteError('');
+            }}
+            className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs font-mono uppercase bg-white"
+          />
+
+          {monthlyDeleteError && (
+            <p role="alert" className="text-[11px] font-medium text-[var(--danger)]">
+              {monthlyDeleteError}
+            </p>
+          )}
+        </div>
+
+        <div className="flex gap-2 pt-2 border-t border-[var(--line-soft)]">
+          <Button
+            ref={monthlyDeleteCancelRef}
+            variant="secondary"
+            disabled={isDeletingMonthlyData}
+            onClick={() => {
+              setShowMonthlyDeleteModal(false);
+              setDeleteConfirmText('');
+              setMonthlyDeleteError('');
+            }}
+            className="flex-1"
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            loading={isDeletingMonthlyData}
+            disabled={
+              deleteConfirmText.trim().toUpperCase() !== 'DELETE' ||
+              isDeletingMonthlyData ||
+              (deleteMode === 'month' && (selectedMonth === 'all' || visitsForSelectedPeriod.length === 0)) ||
+              (deleteMode === 'older30' && visitsOlderThan30Days.length === 0)
+            }
+            onClick={handleExecuteMonthlyDelete}
+            className="flex-1"
+          >
+            {isDeletingMonthlyData ? 'Deleting Data...' : 'Permanently Delete'}
+          </Button>
+        </div>
+      </Dialog>
     </>
   );
 }

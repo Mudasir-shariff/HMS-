@@ -5,22 +5,14 @@ import {
   BedDouble,
   Plus,
   Clock,
-  CheckCircle,
-  AlertCircle,
-  ArrowRight,
-  UserCheck,
   FileText,
   Printer,
   X,
-  Edit2,
-  DollarSign,
-  Calendar,
   ChevronDown,
   Check,
-  Search,
 } from 'lucide-react';
 import Link from 'next/link';
-import { Card, CardHeader, Button, StatusPill, Avatar, EmptyState } from '@/components/ui';
+import { Card, CardHeader, Button, StatusPill, EmptyState, Dialog, useToast } from '@/components/ui';
 import { PageHeader } from '@/components/layout';
 import {
   useAdmissions,
@@ -39,6 +31,7 @@ import { clsx } from 'clsx';
 
 export default function InPatientPage() {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { data: admissions = [] } = useAdmissions();
   const { data: wards = [] } = useWards();
   const { data: beds = [] } = useBeds();
@@ -49,6 +42,20 @@ export default function InPatientPage() {
   const [activeTab, setActiveTab] = useState<'admissions' | 'beds'>('admissions');
   const [showAdmitModal, setShowAdmitModal] = useState(false);
   const [dischargeTarget, setDischargeTarget] = useState<Admission | null>(null);
+  const [isDischarging, setIsDischarging] = useState(false);
+
+  // Inline errors & focus refs for accessible dialogs/forms
+  const [admitErrors, setAdmitErrors] = useState<{ patient?: string; bed?: string; submit?: string }>({});
+  const [wardError, setWardError] = useState('');
+  const [bedError, setBedError] = useState('');
+  const [rateError, setRateError] = useState('');
+
+  const admitPatientInputRef = useRef<HTMLInputElement>(null);
+  const admitBedSelectRef = useRef<HTMLSelectElement>(null);
+  const wardInputRef = useRef<HTMLInputElement>(null);
+  const bedNumberInputRef = useRef<HTMLInputElement>(null);
+  const editRateInputRef = useRef<HTMLInputElement>(null);
+  const dischargeSafeBtnRef = useRef<HTMLButtonElement>(null);
 
   // Ward & Bed Management Modals
   const [showAddWardModal, setShowAddWardModal] = useState(false);
@@ -149,8 +156,10 @@ export default function InPatientPage() {
       }
     }
 
+    setAdmitErrors({});
     if (!effectivePatientId) {
-      alert('Please select or search for a valid patient from the list.');
+      setAdmitErrors({ patient: 'Select a matching patient from the directory list.' });
+      admitPatientInputRef.current?.focus();
       return;
     }
 
@@ -158,7 +167,8 @@ export default function InPatientPage() {
     const effectiveBedId = admitBedId || (availableBeds.length > 0 ? availableBeds[0].id : '');
 
     if (!effectiveBedId || !effectiveDoctorId) {
-      alert('Please select an available bed and attending doctor.');
+      setAdmitErrors({ bed: 'Select an available bed and attending doctor before admitting.' });
+      admitBedSelectRef.current?.focus();
       return;
     }
 
@@ -185,7 +195,14 @@ export default function InPatientPage() {
         total_lab_charges: 0,
       };
 
-      // Optimistic updates so UI responds instantly
+      const res = await pushAdmissionToSupabase(newAdmission);
+      if (!res.success) {
+        const msg = 'Admission could not be saved: ' + (res.error?.message || 'Database error');
+        setAdmitErrors({ submit: msg });
+        toast.error(msg);
+        return;
+      }
+
       queryClient.setQueriesData<Admission[]>({ queryKey: queryKeys.admissions.all }, (old) =>
         old ? [newAdmission, ...old] : [newAdmission]
       );
@@ -193,14 +210,9 @@ export default function InPatientPage() {
         old ? old.map((b) => (b.id === effectiveBedId ? { ...b, is_occupied: true } : b)) : []
       );
 
-      const res = await pushAdmissionToSupabase(newAdmission);
-      if (!res.success) {
-        alert('Warning: Admission could not be saved to database: ' + (res.error?.message || 'Database error'));
-        return;
-      }
-
       await queryClient.invalidateQueries({ queryKey: queryKeys.admissions.all });
       await queryClient.invalidateQueries({ queryKey: queryKeys.beds.all });
+      toast.success(`Patient admitted under UAID ${uaid}.`);
       setShowAdmitModal(false);
       setAdmitPatientId('');
       setPatientSearch('');
@@ -208,30 +220,41 @@ export default function InPatientPage() {
       setAdmitBedId('');
     } catch (err: any) {
       console.error('Failed to admit patient:', err);
-      alert('Failed to admit patient: ' + (err?.message || 'Server error'));
+      const msg = 'Failed to admit patient: ' + (err?.message || 'Server error');
+      setAdmitErrors({ submit: msg });
+      toast.error(msg);
     } finally {
       setIsAdmitting(false);
     }
   }
 
   async function handleConfirmDischarge() {
-    if (!dischargeTarget) return;
+    if (!dischargeTarget || isDischarging) return;
+    setIsDischarging(true);
+    try {
+      const stay = calculateStay(dischargeTarget.admitted_at);
+      const bed = beds.find((b) => b.id === dischargeTarget.bed_id);
+      const finalBedCharges = stay.billingDays * (bed?.price_per_day || 1200);
 
-    const stay = calculateStay(dischargeTarget.admitted_at);
-    const bed = beds.find((b) => b.id === dischargeTarget.bed_id);
-    const finalBedCharges = stay.billingDays * (bed?.price_per_day || 1200);
+      const updated: Admission = {
+        ...dischargeTarget,
+        status: 'discharged',
+        discharged_at: new Date().toISOString(),
+        total_bed_charges: finalBedCharges,
+      };
 
-    const updated: Admission = {
-      ...dischargeTarget,
-      status: 'discharged',
-      discharged_at: new Date().toISOString(),
-      total_bed_charges: finalBedCharges,
-    };
-
-    await pushAdmissionToSupabase(updated);
-    queryClient.invalidateQueries({ queryKey: queryKeys.admissions.all });
-    queryClient.invalidateQueries({ queryKey: queryKeys.beds.all });
-    setDischargeTarget(null);
+      const res = await pushAdmissionToSupabase(updated);
+      if (!res.success) {
+        toast.error('Could not finalize discharge: ' + (res.error?.message || 'Database error'));
+        return;
+      }
+      queryClient.invalidateQueries({ queryKey: queryKeys.admissions.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.beds.all });
+      toast.success(`Discharged ${dischargeTarget.uaid} and released bed.`);
+      setDischargeTarget(null);
+    } finally {
+      setIsDischarging(false);
+    }
   }
 
   // Calculate live hours stayed based on PRD v1.1 Section 3.7 timer
@@ -249,9 +272,11 @@ export default function InPatientPage() {
 
   async function handleAddWard() {
     if (!newWardName.trim()) {
-      alert('Please enter a ward name.');
+      setWardError('Enter a ward name (e.g. Surgical Ward or ICU).');
+      wardInputRef.current?.focus();
       return;
     }
+    setWardError('');
     setIsSavingWard(true);
     try {
       const newWard: Ward = {
@@ -260,21 +285,25 @@ export default function InPatientPage() {
         is_active: true,
         created_at: new Date().toISOString(),
       };
+      const res = await pushWardToSupabase(newWard);
+      if (!res.success) {
+        const msg = 'Failed to save ward: ' + (res.error?.message || 'Database error');
+        setWardError(msg);
+        toast.error(msg);
+        return;
+      }
       queryClient.setQueriesData<Ward[]>({ queryKey: queryKeys.wards.all }, (old) =>
         old ? [...old, newWard] : [newWard]
       );
-      const res = await pushWardToSupabase(newWard);
-      if (!res.success) {
-        alert('Failed to save ward to database: ' + (res.error?.message || 'Database error'));
-        return;
-      }
       await queryClient.invalidateQueries({ queryKey: queryKeys.wards.all });
+      toast.success(`Ward "${newWard.name}" added.`);
       setNewBedWardId(newWard.id);
       setNewWardName('');
       setShowAddWardModal(false);
     } catch (err: any) {
-      console.error('Failed to create ward:', err);
-      alert('Failed to create ward: ' + (err?.message || 'Error'));
+      const msg = 'Failed to create ward: ' + (err?.message || 'Error');
+      setWardError(msg);
+      toast.error(msg);
     } finally {
       setIsSavingWard(false);
     }
@@ -283,10 +312,12 @@ export default function InPatientPage() {
   async function handleAddBed() {
     const trimmedNumber = newBedNumber.trim();
     if (!trimmedNumber) {
-      alert('Please enter a bed number or identifier.');
+      setBedError('Enter a bed number or suite name.');
+      bedNumberInputRef.current?.focus();
       return;
     }
 
+    setBedError('');
     setIsSavingBed(true);
     try {
       let targetWardId = newBedWardId || (wards.length > 0 ? wards[0].id : '');
@@ -299,7 +330,7 @@ export default function InPatientPage() {
           is_active: true,
           created_at: new Date().toISOString(),
         };
-        const wardRes = await pushWardToSupabase(defaultWard);
+        await pushWardToSupabase(defaultWard);
         targetWardId = defaultWard.id;
         queryClient.setQueriesData<Ward[]>({ queryKey: queryKeys.wards.all }, (old) =>
           old ? [...old, defaultWard] : [defaultWard]
@@ -317,23 +348,25 @@ export default function InPatientPage() {
         created_at: new Date().toISOString(),
       };
 
-      // Optimistic cache update so bed appears immediately in Bed Matrix
-      queryClient.setQueriesData<Bed[]>({ queryKey: queryKeys.beds.all }, (old) =>
-        old ? [...old, newBed] : [newBed]
-      );
-
       const res = await pushBedToSupabase(newBed);
       if (!res.success) {
-        alert('Warning: Bed could not be saved to Supabase: ' + (res.error?.message || 'Check database permissions'));
+        const msg = 'Bed could not be saved: ' + (res.error?.message || 'Check database permissions');
+        setBedError(msg);
+        toast.error(msg);
         return;
       }
 
+      queryClient.setQueriesData<Bed[]>({ queryKey: queryKeys.beds.all }, (old) =>
+        old ? [...old, newBed] : [newBed]
+      );
       await queryClient.invalidateQueries({ queryKey: queryKeys.beds.all });
+      toast.success(`Added bed ${newBed.bed_number}.`);
       setNewBedNumber('');
       setShowAddBedModal(false);
     } catch (err: any) {
-      console.error('Error saving bed:', err);
-      alert('Failed to save bed: ' + (err?.message || 'Unexpected error'));
+      const msg = 'Failed to save bed: ' + (err?.message || 'Unexpected error');
+      setBedError(msg);
+      toast.error(msg);
     } finally {
       setIsSavingBed(false);
     }
@@ -341,8 +374,15 @@ export default function InPatientPage() {
 
   async function handleUpdateBedPrice() {
     if (!editingBed) return;
+    if (!Number.isFinite(editBedPrice) || editBedPrice <= 0) {
+      setRateError('Enter a valid daily rate greater than ₹0.');
+      editRateInputRef.current?.focus();
+      return;
+    }
+    setRateError('');
     await pushBedToSupabase({ ...editingBed, price_per_day: editBedPrice });
     queryClient.invalidateQueries({ queryKey: queryKeys.beds.all });
+    toast.success(`Updated rate for ${editingBed.bed_number} to ₹${editBedPrice}/day.`);
     setEditingBed(null);
   }
 
@@ -562,30 +602,31 @@ export default function InPatientPage() {
       )}
       </div>
 
-      {/* Discharge & Final Itemized Bill Modal (PRD v1.1 Section 3.7) */}
-      {dischargeTarget && (() => {
-        const pat = patients.find((p) => p.id === dischargeTarget.patient_id);
-        const doc = doctors.find((d) => d.id === dischargeTarget.doctor_id);
-        const bed = beds.find((b) => b.id === dischargeTarget.bed_id);
-        const ward = wards.find((w) => w.id === bed?.ward_id);
-        const stay = calculateStay(dischargeTarget.admitted_at);
-        const bedCharges = stay.billingDays * (bed?.price_per_day || 1200);
-        const labCharges = dischargeTarget.total_lab_charges || 0;
-        const grandTotal = bedCharges + labCharges;
+      {/* Discharge & Final Itemized Bill Dialog (initial focus on safe Print action) */}
+      <Dialog
+        open={Boolean(dischargeTarget)}
+        onClose={() => {
+          if (!isDischarging) setDischargeTarget(null);
+        }}
+        preventClose={isDischarging}
+        initialFocusRef={dischargeSafeBtnRef}
+        title="Discharge & Final Hospital Bill"
+        description="Stops the daily timer and produces itemized settlement"
+        maxWidth="xl"
+        className="paper-a4"
+      >
+        {dischargeTarget && (() => {
+          const pat = patients.find((p) => p.id === dischargeTarget.patient_id);
+          const doc = doctors.find((d) => d.id === dischargeTarget.doctor_id);
+          const bed = beds.find((b) => b.id === dischargeTarget.bed_id);
+          const ward = wards.find((w) => w.id === bed?.ward_id);
+          const stay = calculateStay(dischargeTarget.admitted_at);
+          const bedCharges = stay.billingDays * (bed?.price_per_day || 1200);
+          const labCharges = dischargeTarget.total_lab_charges || 0;
+          const grandTotal = bedCharges + labCharges;
 
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-            <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-xl shadow-[var(--shadow-float)] border border-[var(--line-soft)] max-h-[90vh] overflow-y-auto paper-a4">
-              <div className="flex justify-between items-center pb-3 border-b border-[var(--line-soft)] mb-4">
-                <div>
-                  <h3 className="text-lg font-bold text-[var(--text-strong)]">Discharge & Final Hospital Bill</h3>
-                  <p className="text-xs text-[var(--text-muted)]">Stops the daily timer and produces itemized settlement</p>
-                </div>
-                <button onClick={() => setDischargeTarget(null)} className="text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer no-print">
-                  <X size={20} />
-                </button>
-              </div>
-
+          return (
+            <div>
               {/* Printable Invoice Header */}
               <div className="bg-[var(--bg-tile)] p-4 rounded-[var(--r-tile)] border border-[var(--line-soft)] mb-4 text-xs space-y-2">
                 <div className="flex justify-between border-b pb-2">
@@ -596,7 +637,7 @@ export default function InPatientPage() {
                   </div>
                   <div className="text-right">
                     <span className="font-mono font-bold text-[var(--green-700)]">UAID: {dischargeTarget.uaid}</span>
-                    <p className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider mt-0.5">Discharge Summary & Tax Bill</p>
+                    <p className="text-[10px] text-[var(--text-muted)] font-bold uppercase tracking-wider mt-0.5">Discharge Summary &amp; Tax Bill</p>
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-[11px]">
@@ -636,7 +677,7 @@ export default function InPatientPage() {
                       <td className="p-2.5 text-right font-semibold">₹{bedCharges.toFixed(2)}</td>
                     </tr>
                     <tr>
-                      <td className="p-2.5 font-medium">Diagnostics & Clinical Lab Tests</td>
+                      <td className="p-2.5 font-medium">Diagnostics &amp; Clinical Lab Tests</td>
                       <td className="p-2.5 text-center">Investigations</td>
                       <td className="p-2.5 text-right font-semibold">₹{labCharges.toFixed(2)}</td>
                     </tr>
@@ -660,8 +701,9 @@ export default function InPatientPage() {
                 </div>
               </div>
 
-              <div className="flex gap-2 no-print">
+              <div className="flex flex-wrap gap-2 no-print">
                 <Button
+                  ref={dischargeSafeBtnRef}
                   variant="secondary"
                   icon={<Printer size={15} />}
                   onClick={() => window.print()}
@@ -671,318 +713,463 @@ export default function InPatientPage() {
                   Print Bill
                 </Button>
                 <Button
-                  variant="danger"
-                  onClick={handleConfirmDischarge}
-                  className="flex-1"
+                  variant="secondary"
+                  onClick={() => setDischargeTarget(null)}
+                  disabled={isDischarging}
                 >
-                  Confirm Discharge & Free Bed
-                </Button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Admit Modal */}
-      {showAdmitModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-lg shadow-[var(--shadow-float)]">
-            <h3 className="text-lg font-semibold text-[var(--text-strong)] mb-4">Admit In-Patient (IP)</h3>
-
-            <form onSubmit={handleAdmit} className="flex flex-col gap-3.5 text-xs">
-              <div className="relative" ref={patientDropdownRef}>
-                <label className="text-[var(--text-muted)] block mb-1">Select Patient *</label>
-                <div className="relative flex items-center">
-                  <input
-                    type="text"
-                    value={patientSearch}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setPatientSearch(val);
-                      setShowPatientDropdown(true);
-                      if (!val.trim()) {
-                        setAdmitPatientId('');
-                        return;
-                      }
-                      const match = patients.find(
-                        (p) =>
-                          p.name.toLowerCase() === val.trim().toLowerCase() ||
-                          p.uhid.toLowerCase() === val.trim().toLowerCase() ||
-                          `${p.name} (${p.uhid})`.toLowerCase() === val.trim().toLowerCase() ||
-                          `${p.name} (${p.uhid} · ${p.age}y · ${p.phone})`.toLowerCase() === val.trim().toLowerCase()
-                      );
-                      if (match) {
-                        setAdmitPatientId(match.id);
-                      } else {
-                        setAdmitPatientId('');
-                      }
-                    }}
-                    onFocus={() => setShowPatientDropdown(true)}
-                    placeholder="Type patient name, UHID, or phone to search..."
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 pr-16 text-xs bg-white text-[var(--text-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--green-700)] shadow-2xs"
-                    required
-                  />
-                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                    {patientSearch && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPatientSearch('');
-                          setAdmitPatientId('');
-                          setShowPatientDropdown(true);
-                        }}
-                        className="h-7 w-7 flex items-center justify-center text-[var(--text-muted)] hover:text-black hover:bg-[var(--bg-tile)] rounded transition-colors cursor-pointer"
-                        title="Clear patient name"
-                        tabIndex={-1}
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setShowPatientDropdown((prev) => !prev)}
-                      className="h-7 w-7 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--bg-tile)] rounded transition-colors cursor-pointer"
-                      title="Select patient from list"
-                      tabIndex={-1}
-                    >
-                      <ChevronDown
-                        size={15}
-                        className={clsx('transition-transform duration-200 text-[var(--green-800)]', showPatientDropdown && 'rotate-180')}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Dropdown Options */}
-                {showPatientDropdown && (
-                  <div className="absolute z-50 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white rounded-[var(--r-card)] border border-[var(--line-soft)] shadow-[var(--shadow-float)] py-1 divide-y divide-[var(--line-soft)]/50">
-                    {filteredAdmissionPatients.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-[var(--text-muted)]">
-                        No patients found matching &quot;{patientSearch}&quot;
-                      </div>
-                    ) : (
-                      filteredAdmissionPatients.map((p) => {
-                        const isSelected = p.id === admitPatientId;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              setAdmitPatientId(p.id);
-                              setPatientSearch(`${p.name} (${p.uhid})`);
-                              setShowPatientDropdown(false);
-                            }}
-                            className={clsx(
-                              'w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer',
-                              isSelected ? 'bg-[var(--sage-100)] text-[var(--green-900)] font-semibold' : 'hover:bg-[var(--bg-tile)] text-[var(--text-strong)]'
-                            )}
-                          >
-                            <div className="min-w-0 pr-2">
-                              <p className="font-semibold text-sm leading-tight text-[var(--text-strong)]">{p.name}</p>
-                              <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                                UHID: <span className="font-mono font-semibold">{p.uhid}</span> · {p.age}y · {p.phone}
-                              </p>
-                            </div>
-                            {isSelected && <Check size={14} className="text-[var(--green-700)] shrink-0" />}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Select Available Bed *</label>
-                {availableBeds.length === 0 ? (
-                  <p className="text-xs text-[var(--danger)]">All hospital beds are currently occupied.</p>
-                ) : (
-                  <select
-                    value={admitBedId}
-                    onChange={(e) => setAdmitBedId(e.target.value)}
-                    className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs bg-white"
-                    required
-                  >
-                    <option value="">Choose Bed...</option>
-                    {availableBeds.map((b) => {
-                      const ward = wards.find((w) => w.id === b.ward_id);
-                      return (
-                        <option key={b.id} value={b.id}>
-                          {b.bed_number} ({ward?.name}) - ₹{b.price_per_day}/day
-                        </option>
-                      );
-                    })}
-                  </select>
-                )}
-              </div>
-
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Attending Doctor *</label>
-                <select
-                  value={admitDoctorId}
-                  onChange={(e) => setAdmitDoctorId(e.target.value)}
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs bg-white"
-                  required
-                >
-                  {doctors.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.full_name} ({d.specialization})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Admission Diagnosis / Medical Reason</label>
-                <input
-                  type="text"
-                  value={admitDiagnosis}
-                  onChange={(e) => setAdmitDiagnosis(e.target.value)}
-                  placeholder="e.g. Acute severe bronchitis / Post-op observation"
-                  className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs"
-                />
-              </div>
-
-              <div className="flex gap-4 pt-1">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hasBP}
-                    onChange={(e) => setHasBP(e.target.checked)}
-                    className="accent-[var(--green-900)] h-4 w-4"
-                  />
-                  <span>BP Flag</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hasSugar}
-                    onChange={(e) => setHasSugar(e.target.checked)}
-                    className="accent-[var(--green-900)] h-4 w-4"
-                  />
-                  <span>Sugar Flag</span>
-                </label>
-              </div>
-
-              <div className="flex gap-2 pt-3 border-t mt-2">
-                <Button type="submit" className="flex-1" disabled={availableBeds.length === 0 || isAdmitting}>
-                  {isAdmitting ? 'Admitting...' : 'Confirm Admission & Start Timer'}
-                </Button>
-                <Button type="button" variant="secondary" onClick={() => setShowAdmitModal(false)} disabled={isAdmitting} className="flex-1">
                   Cancel
                 </Button>
+                <Button
+                  variant="danger"
+                  onClick={handleConfirmDischarge}
+                  loading={isDischarging}
+                  disabled={isDischarging}
+                  className="flex-1"
+                >
+                  {isDischarging ? 'Discharging...' : 'Confirm Discharge & Free Bed'}
+                </Button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Ward Modal */}
-      {showAddWardModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-sm shadow-[var(--shadow-float)]">
-            <h3 className="text-base font-semibold text-[var(--text-strong)] mb-3">Add Hospital Ward</h3>
-            <input
-              type="text"
-              value={newWardName}
-              onChange={(e) => setNewWardName(e.target.value)}
-              placeholder="e.g. Pediatric ICU / Surgical Post-Op"
-              className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs mb-4"
-            />
-            <div className="flex gap-2">
-              <Button onClick={handleAddWard} disabled={isSavingWard} className="flex-1">
-                {isSavingWard ? 'Creating...' : 'Create Ward'}
-              </Button>
-              <Button variant="secondary" onClick={() => setShowAddWardModal(false)} disabled={isSavingWard} className="flex-1">
-                Cancel
-              </Button>
             </div>
-          </div>
-        </div>
-      )}
+          );
+        })()}
+      </Dialog>
 
-      {/* Add Bed Modal */}
-      {showAddBedModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-sm shadow-[var(--shadow-float)]">
-            <h3 className="text-base font-semibold text-[var(--text-strong)] mb-3">Add Hospital Bed</h3>
-            <div className="space-y-3 mb-4 text-xs">
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Ward *</label>
-                {wards.length === 0 ? (
-                  <div className="bg-[var(--bg-tile)] p-2 rounded-[var(--r-control)] border border-[var(--line-soft)] text-xs text-[var(--text-muted)] leading-relaxed">
-                    No wards registered yet. A default &quot;General Ward&quot; will be created automatically.
+      {/* Admit Patient Dialog */}
+      <Dialog
+        open={showAdmitModal}
+        onClose={() => {
+          if (!isAdmitting) {
+            setShowAdmitModal(false);
+            setAdmitErrors({});
+          }
+        }}
+        preventClose={isAdmitting}
+        title="Admit In-Patient (IP)"
+        description="Assign an available ward bed and attending consultant."
+        maxWidth="lg"
+      >
+        <form onSubmit={handleAdmit} noValidate className="flex flex-col gap-3.5 text-xs">
+          <div className="relative" ref={patientDropdownRef}>
+            <label htmlFor="ip-patient-search" className="text-[var(--text-muted)] block mb-1">
+              Select Patient *
+            </label>
+            <div className="relative flex items-center">
+              <input
+                ref={admitPatientInputRef}
+                id="ip-patient-search"
+                type="text"
+                value={patientSearch}
+                aria-invalid={Boolean(admitErrors.patient)}
+                aria-describedby={admitErrors.patient ? 'ip-patient-error' : undefined}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPatientSearch(val);
+                  setAdmitErrors((prev) => ({ ...prev, patient: undefined, submit: undefined }));
+                  setShowPatientDropdown(true);
+                  if (!val.trim()) {
+                    setAdmitPatientId('');
+                    return;
+                  }
+                  const match = patients.find(
+                    (p) =>
+                      p.name.toLowerCase() === val.trim().toLowerCase() ||
+                      p.uhid.toLowerCase() === val.trim().toLowerCase() ||
+                      `${p.name} (${p.uhid})`.toLowerCase() === val.trim().toLowerCase() ||
+                      `${p.name} (${p.uhid} · ${p.age}y · ${p.phone})`.toLowerCase() === val.trim().toLowerCase()
+                  );
+                  if (match) {
+                    setAdmitPatientId(match.id);
+                  } else {
+                    setAdmitPatientId('');
+                  }
+                }}
+                onFocus={() => setShowPatientDropdown(true)}
+                placeholder="Type patient name, UHID, or phone to search..."
+                className={clsx(
+                  'h-11 w-full rounded-[var(--r-control)] border px-3 pr-16 text-base sm:text-xs bg-white text-[var(--text-strong)] focus:outline-none focus:ring-1 focus:ring-[var(--green-700)] shadow-2xs',
+                  admitErrors.patient ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                )}
+              />
+              <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {patientSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPatientSearch('');
+                      setAdmitPatientId('');
+                      setShowPatientDropdown(true);
+                      admitPatientInputRef.current?.focus();
+                    }}
+                    className="h-8 w-8 flex items-center justify-center text-[var(--text-muted)] hover:text-black hover:bg-[var(--bg-tile)] rounded transition-colors cursor-pointer"
+                    aria-label="Clear patient selection"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowPatientDropdown((prev) => !prev)}
+                  className="h-8 w-8 flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-strong)] hover:bg-[var(--bg-tile)] rounded transition-colors cursor-pointer"
+                  aria-label="Toggle patient list"
+                >
+                  <ChevronDown
+                    size={15}
+                    className={clsx('transition-transform duration-200 text-[var(--green-800)]', showPatientDropdown && 'rotate-180')}
+                  />
+                </button>
+              </div>
+            </div>
+            {admitErrors.patient && (
+              <p id="ip-patient-error" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                {admitErrors.patient}
+              </p>
+            )}
+
+            {showPatientDropdown && (
+              <div className="absolute z-50 left-0 right-0 mt-1 max-h-56 overflow-y-auto bg-white rounded-[var(--r-card)] border border-[var(--line-soft)] shadow-[var(--shadow-float)] py-1 divide-y divide-[var(--line-soft)]/50">
+                {filteredAdmissionPatients.length === 0 ? (
+                  <div className="p-3 text-center text-xs text-[var(--text-muted)]">
+                    No patients found matching &quot;{patientSearch}&quot;
                   </div>
                 ) : (
-                  <select
-                    value={newBedWardId || (wards[0]?.id || '')}
-                    onChange={(e) => setNewBedWardId(e.target.value)}
-                    className="h-9 w-full rounded-[var(--r-control)] border px-2.5 text-xs bg-white"
-                  >
-                    {wards.map((w) => (
-                      <option key={w.id} value={w.id}>{w.name}</option>
-                    ))}
-                  </select>
+                  filteredAdmissionPatients.map((p) => {
+                    const isSelected = p.id === admitPatientId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setAdmitPatientId(p.id);
+                          setPatientSearch(`${p.name} (${p.uhid})`);
+                          setAdmitErrors((prev) => ({ ...prev, patient: undefined }));
+                          setShowPatientDropdown(false);
+                        }}
+                        className={clsx(
+                          'w-full text-left px-3 py-2 text-xs flex items-center justify-between transition-colors cursor-pointer',
+                          isSelected ? 'bg-[var(--sage-100)] text-[var(--green-900)] font-semibold' : 'hover:bg-[var(--bg-tile)] text-[var(--text-strong)]'
+                        )}
+                      >
+                        <div className="min-w-0 pr-2">
+                          <p className="font-semibold text-sm leading-tight text-[var(--text-strong)]">{p.name}</p>
+                          <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                            UHID: <span className="font-mono font-semibold">{p.uhid}</span> · {p.age}y · {p.phone}
+                          </p>
+                        </div>
+                        {isSelected && <Check size={14} className="text-[var(--green-700)] shrink-0" />}
+                      </button>
+                    );
+                  })
                 )}
               </div>
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Bed Number / Name *</label>
-                <input
-                  type="text"
-                  value={newBedNumber}
-                  onChange={(e) => setNewBedNumber(e.target.value)}
-                  placeholder="e.g. Bed 105 / Deluxe Suite 3"
-                  className="h-9 w-full rounded-[var(--r-control)] border px-2.5 text-xs"
-                  autoFocus
-                />
-              </div>
-              <div>
-                <label className="text-[var(--text-muted)] block mb-1">Price per Day (₹)</label>
-                <input
-                  type="number"
-                  min={100}
-                  step={50}
-                  value={newBedPrice}
-                  onChange={(e) => setNewBedPrice(Number(e.target.value) || 0)}
-                  className="h-9 w-full rounded-[var(--r-control)] border px-2.5 text-xs font-bold"
-                />
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Button onClick={handleAddBed} disabled={isSavingBed} className="flex-1">
-                {isSavingBed ? 'Saving Bed...' : 'Save Bed'}
-              </Button>
-              <Button variant="secondary" onClick={() => setShowAddBedModal(false)} disabled={isSavingBed} className="flex-1">
-                Cancel
-              </Button>
-            </div>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="ip-bed-select" className="text-[var(--text-muted)] block mb-1">
+              Select Available Bed *
+            </label>
+            {availableBeds.length === 0 ? (
+              <p className="text-xs text-[var(--danger)]">All hospital beds are currently occupied.</p>
+            ) : (
+              <select
+                ref={admitBedSelectRef}
+                id="ip-bed-select"
+                value={admitBedId}
+                aria-invalid={Boolean(admitErrors.bed)}
+                aria-describedby={admitErrors.bed ? 'ip-bed-error' : undefined}
+                onChange={(e) => {
+                  setAdmitBedId(e.target.value);
+                  setAdmitErrors((prev) => ({ ...prev, bed: undefined }));
+                }}
+                className={clsx(
+                  'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs bg-white',
+                  admitErrors.bed ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                )}
+              >
+                <option value="">Choose Bed...</option>
+                {availableBeds.map((b) => {
+                  const ward = wards.find((w) => w.id === b.ward_id);
+                  return (
+                    <option key={b.id} value={b.id}>
+                      {b.bed_number} ({ward?.name}) - ₹{b.price_per_day}/day
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+            {admitErrors.bed && (
+              <p id="ip-bed-error" role="alert" className="text-[11px] font-medium text-[var(--danger)] mt-1">
+                {admitErrors.bed}
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="ip-doctor-select" className="text-[var(--text-muted)] block mb-1">
+              Attending Doctor *
+            </label>
+            <select
+              id="ip-doctor-select"
+              value={admitDoctorId}
+              onChange={(e) => setAdmitDoctorId(e.target.value)}
+              className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs bg-white"
+            >
+              {doctors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.full_name} ({d.specialization})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="ip-diagnosis-input" className="text-[var(--text-muted)] block mb-1">
+              Admission Diagnosis / Medical Reason
+            </label>
+            <input
+              id="ip-diagnosis-input"
+              type="text"
+              value={admitDiagnosis}
+              onChange={(e) => setAdmitDiagnosis(e.target.value)}
+              placeholder="e.g. Acute severe bronchitis / Post-op observation"
+              className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+            />
+          </div>
+
+          <div className="flex gap-4 pt-1">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasBP}
+                onChange={(e) => setHasBP(e.target.checked)}
+                className="accent-[var(--green-900)] h-4 w-4"
+              />
+              <span>BP Flag</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={hasSugar}
+                onChange={(e) => setHasSugar(e.target.checked)}
+                className="accent-[var(--green-900)] h-4 w-4"
+              />
+              <span>Sugar Flag</span>
+            </label>
+          </div>
+
+          {admitErrors.submit && (
+            <p role="alert" className="p-2.5 rounded-[var(--r-control)] bg-[var(--danger-bg)] border border-[var(--danger-border)] text-[var(--danger-text)] text-xs font-medium">
+              {admitErrors.submit}
+            </p>
+          )}
+
+          <div className="flex gap-2 pt-3 border-t mt-2">
+            <Button type="button" variant="secondary" onClick={() => setShowAdmitModal(false)} disabled={isAdmitting} className="flex-1">
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={isAdmitting} className="flex-1" disabled={availableBeds.length === 0 || isAdmitting}>
+              {isAdmitting ? 'Admitting...' : 'Confirm Admission'}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Add Ward Dialog */}
+      <Dialog
+        open={showAddWardModal}
+        onClose={() => {
+          if (!isSavingWard) {
+            setShowAddWardModal(false);
+            setWardError('');
+          }
+        }}
+        preventClose={isSavingWard}
+        initialFocusRef={wardInputRef}
+        title="Add Hospital Ward"
+        maxWidth="sm"
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="new-ward-name" className="text-[var(--text-muted)] block mb-1">
+              Ward Name *
+            </label>
+            <input
+              ref={wardInputRef}
+              id="new-ward-name"
+              type="text"
+              value={newWardName}
+              aria-invalid={Boolean(wardError)}
+              aria-describedby={wardError ? 'new-ward-error' : undefined}
+              onChange={(e) => {
+                setNewWardName(e.target.value);
+                setWardError('');
+              }}
+              placeholder="e.g. Pediatric ICU / Surgical Post-Op"
+              className={clsx(
+                'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs',
+                wardError ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+              )}
+            />
+            {wardError && (
+              <p id="new-ward-error" role="alert" className="text-[11px] text-[var(--danger)] font-medium mt-1">
+                {wardError}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setShowAddWardModal(false)} disabled={isSavingWard} className="flex-1">
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleAddWard} loading={isSavingWard} disabled={isSavingWard} className="flex-1">
+              {isSavingWard ? 'Creating...' : 'Create Ward'}
+            </Button>
           </div>
         </div>
-      )}
+      </Dialog>
 
-      {/* Edit Bed Rate Modal */}
-      {editingBed && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-[var(--r-card)] p-6 w-full max-w-sm shadow-[var(--shadow-float)]">
-            <h3 className="text-base font-semibold text-[var(--text-strong)] mb-1">Update Bed Rate</h3>
-            <p className="text-xs text-[var(--text-muted)] mb-3">
-              {editingBed.bed_number} · Rate change applies to future days only
-            </p>
+      {/* Add Bed Dialog */}
+      <Dialog
+        open={showAddBedModal}
+        onClose={() => {
+          if (!isSavingBed) {
+            setShowAddBedModal(false);
+            setBedError('');
+          }
+        }}
+        preventClose={isSavingBed}
+        initialFocusRef={bedNumberInputRef}
+        title="Add Hospital Bed"
+        maxWidth="sm"
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label htmlFor="new-bed-ward" className="text-[var(--text-muted)] block mb-1">
+              Ward *
+            </label>
+            {wards.length === 0 ? (
+              <div className="bg-[var(--bg-tile)] p-2 rounded-[var(--r-control)] border border-[var(--line-soft)] text-xs text-[var(--text-muted)] leading-relaxed">
+                No wards registered yet. A default &quot;General Ward&quot; will be created automatically.
+              </div>
+            ) : (
+              <select
+                id="new-bed-ward"
+                value={newBedWardId || (wards[0]?.id || '')}
+                onChange={(e) => setNewBedWardId(e.target.value)}
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-base sm:text-xs bg-white"
+              >
+                {wards.map((w) => (
+                  <option key={w.id} value={w.id}>{w.name}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <div>
+            <label htmlFor="new-bed-number" className="text-[var(--text-muted)] block mb-1">
+              Bed Number / Name *
+            </label>
             <input
+              ref={bedNumberInputRef}
+              id="new-bed-number"
+              type="text"
+              value={newBedNumber}
+              aria-invalid={Boolean(bedError)}
+              aria-describedby={bedError ? 'new-bed-error' : undefined}
+              onChange={(e) => {
+                setNewBedNumber(e.target.value);
+                setBedError('');
+              }}
+              placeholder="e.g. Bed 105 / Deluxe Suite 3"
+              className={clsx(
+                'h-11 w-full rounded-[var(--r-control)] border px-2.5 text-base sm:text-xs',
+                bedError ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+              )}
+            />
+            {bedError && (
+              <p id="new-bed-error" role="alert" className="text-[11px] text-[var(--danger)] font-medium mt-1">
+                {bedError}
+              </p>
+            )}
+          </div>
+          <div>
+            <label htmlFor="new-bed-price" className="text-[var(--text-muted)] block mb-1">
+              Price per Day (₹)
+            </label>
+            <input
+              id="new-bed-price"
               type="number"
               min={100}
               step={50}
-              value={editBedPrice}
-              onChange={(e) => setEditBedPrice(Number(e.target.value) || 0)}
-              className="h-10 w-full rounded-[var(--r-control)] border px-3 text-xs font-bold mb-4"
+              value={newBedPrice}
+              onChange={(e) => setNewBedPrice(Number(e.target.value) || 0)}
+              className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-base sm:text-xs font-bold"
             />
-            <div className="flex gap-2">
-              <Button onClick={handleUpdateBedPrice} className="flex-1">Save Rate</Button>
-              <Button variant="secondary" onClick={() => setEditingBed(null)} className="flex-1">Cancel</Button>
-            </div>
+          </div>
+          <div className="flex gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setShowAddBedModal(false)} disabled={isSavingBed} className="flex-1">
+              Cancel
+            </Button>
+            <Button variant="primary" onClick={handleAddBed} loading={isSavingBed} disabled={isSavingBed} className="flex-1">
+              {isSavingBed ? 'Saving Bed...' : 'Save Bed'}
+            </Button>
           </div>
         </div>
-      )}
+      </Dialog>
+
+      {/* Edit Bed Rate Dialog */}
+      <Dialog
+        open={Boolean(editingBed)}
+        onClose={() => {
+          setEditingBed(null);
+          setRateError('');
+        }}
+        initialFocusRef={editRateInputRef}
+        title="Update Bed Rate"
+        description={
+          editingBed ? `${editingBed.bed_number} · Rate change applies to future days only` : undefined
+        }
+        maxWidth="sm"
+      >
+        {editingBed && (
+          <div className="space-y-3 text-xs">
+            <div>
+              <label htmlFor="edit-bed-rate" className="text-[var(--text-muted)] block mb-1">
+                Daily Bed Rate (₹) *
+              </label>
+              <input
+                ref={editRateInputRef}
+                id="edit-bed-rate"
+                type="number"
+                min={100}
+                step={50}
+                value={editBedPrice}
+                aria-invalid={Boolean(rateError)}
+                aria-describedby={rateError ? 'edit-bed-rate-error' : undefined}
+                onChange={(e) => {
+                  setEditBedPrice(Number(e.target.value));
+                  setRateError('');
+                }}
+                className={clsx(
+                  'h-11 w-full rounded-[var(--r-control)] border px-3 text-base sm:text-xs font-bold',
+                  rateError ? 'border-[var(--danger)]' : 'border-[var(--line-soft)]'
+                )}
+              />
+              {rateError && (
+                <p id="edit-bed-rate-error" role="alert" className="text-[11px] text-[var(--danger)] font-medium mt-1">
+                  {rateError}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setEditingBed(null)} className="flex-1">
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={handleUpdateBedPrice} className="flex-1">
+                Save Rate
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </>
   );
 }

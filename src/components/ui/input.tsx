@@ -12,6 +12,10 @@ interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 export const Input = forwardRef<HTMLInputElement, InputProps>(
   ({ label, error, hint, className, id, ...props }, ref) => {
     const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const errorId = error && inputId ? `${inputId}-error` : undefined;
+    const hintId = hint && !error && inputId ? `${inputId}-hint` : undefined;
+    const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined;
+
     return (
       <div className="flex flex-col gap-1.5">
         {label && (
@@ -25,6 +29,8 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         <input
           ref={ref}
           id={inputId}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={describedBy}
           className={clsx(
             'h-11 w-full rounded-[var(--r-control)] bg-white px-3 text-base sm:text-sm text-[var(--text-strong)]',
             'border shadow-2xs transition-all duration-150',
@@ -38,10 +44,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
           {...props}
         />
         {error && (
-          <p className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">{error}</p>
+          <p id={errorId} role="alert" className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">
+            {error}
+          </p>
         )}
         {hint && !error && (
-          <p className="text-xs text-[var(--text-muted)]">{hint}</p>
+          <p id={hintId} className="text-xs text-[var(--text-muted)]">
+            {hint}
+          </p>
         )}
       </div>
     );
@@ -60,6 +70,7 @@ interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
 export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
   ({ label, error, className, id, ...props }, ref) => {
     const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const errorId = error && inputId ? `${inputId}-error` : undefined;
     return (
       <div className="flex flex-col gap-1.5">
         {label && (
@@ -73,6 +84,8 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
         <textarea
           ref={ref}
           id={inputId}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={errorId}
           className={clsx(
             'w-full rounded-[var(--r-control)] bg-white p-3 text-base sm:text-sm text-[var(--text-strong)]',
             'border shadow-2xs transition-all duration-150 resize-y min-h-[88px]',
@@ -86,7 +99,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
           {...props}
         />
         {error && (
-          <p className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">{error}</p>
+          <p id={errorId} role="alert" className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">
+            {error}
+          </p>
         )}
       </div>
     );
@@ -107,6 +122,7 @@ interface SelectProps extends InputHTMLAttributes<HTMLSelectElement> {
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(
   ({ label, error, options, placeholder, className, id, ...props }, ref) => {
     const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+    const errorId = error && inputId ? `${inputId}-error` : undefined;
     return (
       <div className="flex flex-col gap-1.5">
         {label && (
@@ -120,6 +136,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
         <select
           ref={ref}
           id={inputId}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={errorId}
           className={clsx(
             'h-11 w-full rounded-[var(--r-control)] bg-white px-3 text-base sm:text-sm text-[var(--text-strong)]',
             'border shadow-2xs transition-all duration-150 appearance-none',
@@ -145,7 +163,9 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
           ))}
         </select>
         {error && (
-          <p className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">{error}</p>
+          <p id={errorId} role="alert" className="text-xs font-medium text-[var(--danger)] flex items-center gap-1">
+            {error}
+          </p>
         )}
       </div>
     );

@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useState, useCallback, ReactNode } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { isSingleLoginAccountId } from '@/lib/auth/roles';
 import type { UserRole, UserAccount } from '@/lib/types/database';
 
 export interface AuthUser {
@@ -46,14 +47,30 @@ function isSupabaseConfigured(): boolean {
 
 // ── Cookie Session Persistence (Survives browser reloads and navigation) ──
 
-function setSessionCookie(u: { id: string; email: string; role: string; fullName: string }) {
+function setSessionCookie(u: {
+  id: string;
+  email: string;
+  role: string;
+  fullName: string;
+  doctorId?: string;
+  specialization?: string;
+  consultationRoom?: string;
+}) {
   if (typeof document === 'undefined') return;
   const val = encodeURIComponent(JSON.stringify(u));
   document.cookie = `hms_session_user=${val}; path=/; max-age=2592000; SameSite=Lax`;
   document.cookie = `hms_role=${u.role}; path=/; max-age=2592000; SameSite=Lax`;
 }
 
-function getSessionCookie(): { id: string; email: string; role: string; fullName: string } | null {
+function getSessionCookie(): {
+  id: string;
+  email: string;
+  role: string;
+  fullName: string;
+  doctorId?: string;
+  specialization?: string;
+  consultationRoom?: string;
+} | null {
   if (typeof document === 'undefined') return null;
   const match = document.cookie.match(/(?:^|; )hms_session_user=([^;]*)/);
   if (!match) return null;
@@ -77,6 +94,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(true);
 
   const loadUser = useCallback(async (uid?: string, email?: string) => {
+    const fallbackCookie = getSessionCookie();
+    const isBuiltIn = isSingleLoginAccountId(uid);
+
     try {
       const supabase = createClient();
       let query = supabase.from('user_profiles').select('*');
@@ -85,11 +105,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else if (email) {
         query = query.ilike('email', email);
       }
-      const { data: profile } = await query.maybeSingle();
+      const { data: profile, error: profileError } = await query.maybeSingle();
 
-      if (!profile || !profile.is_active) {
+      // If DB explicitly confirms user is deactivated, revoke session immediately
+      if (profile && !profile.is_active) {
         clearSessionCookie();
         setUser(null);
+        setLoading(false);
+        return null;
+      }
+
+      // If no DB row yet for a verified single-login account (or transient network issue), retain cookie session
+      if (!profile) {
+        if (isBuiltIn && fallbackCookie && fallbackCookie.id === uid) {
+          const retainedUser: AuthUser = {
+            id: fallbackCookie.id,
+            email: fallbackCookie.email,
+            fullName: fallbackCookie.fullName,
+            role: fallbackCookie.role as UserRole,
+            doctorId: fallbackCookie.doctorId,
+            specialization: fallbackCookie.specialization,
+            consultationRoom: fallbackCookie.consultationRoom,
+          };
+          setUser(retainedUser);
+          setLoading(false);
+          return null;
+        }
+        if (!profileError) {
+          clearSessionCookie();
+          setUser(null);
+        }
         setLoading(false);
         return null;
       }
@@ -130,10 +175,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: profile.email || email || '',
         role: profile.role,
         fullName: profile.full_name,
+        doctorId,
+        specialization,
+        consultationRoom,
       });
       setLoading(false);
       return profile;
     } catch {
+      if (isBuiltIn && fallbackCookie && fallbackCookie.id === uid) {
+        setLoading(false);
+        return null;
+      }
       clearSessionCookie();
       setUser(null);
       return null;
@@ -151,6 +203,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         email: initialCookie.email,
         fullName: initialCookie.fullName,
         role: initialCookie.role as UserRole,
+        doctorId: initialCookie.doctorId,
+        specialization: initialCookie.specialization,
+        consultationRoom: initialCookie.consultationRoom,
       });
       setLoading(false);
     }
@@ -208,52 +263,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [loadUser]);
 
-  async function signIn(email: string, password?: string): Promise<{ success: boolean; role?: UserRole; error?: string }> {
-    const cleanEmail = email.trim().toLowerCase();
+  async function signIn(username: string, password?: string): Promise<{ success: boolean; role?: UserRole; error?: string }> {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
+      return { success: false, error: 'Please enter both User ID and password.' };
+    }
 
     try {
-      const supabase = createClient();
-
-      // 1. Direct database profile verification (for hospital staff logins)
-      const { data: dbProfile, error: pErr } = await supabase
-        .from('user_profiles')
-        .select('*')
-        .ilike('email', cleanEmail)
-        .maybeSingle();
-
-      if (dbProfile && !pErr) {
-        if (!dbProfile.is_active) {
-          return { success: false, error: 'This account has been deactivated by the administrator.' };
-        }
-        if (dbProfile.password && password && dbProfile.password !== password) {
-          return { success: false, error: 'Incorrect password. Please verify and try again.' };
-        }
-        if (dbProfile.password && password && dbProfile.password === password) {
-          (supabase.auth as any).signInWithPassword({ email: cleanEmail, password }).catch(() => {});
-          await loadUser(dbProfile.id, dbProfile.email || cleanEmail);
-          return { success: true, role: dbProfile.role as UserRole };
-        }
-      }
-
-      // 2. Standard Supabase Auth session fallback
-      const { data, error } = await (supabase.auth as any).signInWithPassword({
-        email: cleanEmail,
-        password: password || '',
+      const response = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: cleanUser, password }),
       });
-      if (!error && data?.session?.user) {
-        const profile = await loadUser(data.session.user.id, data.session.user.email ?? cleanEmail);
-        return { success: true, role: profile?.role as UserRole };
+
+      const data = await response.json();
+      if (!response.ok || !data?.success || !data?.user) {
+        return {
+          success: false,
+          error: data?.error || 'Invalid user ID or password. Please verify and try again.',
+        };
       }
+
+      const authUser: AuthUser = {
+        id: data.user.id,
+        email: data.user.email,
+        fullName: data.user.fullName,
+        role: data.user.role as UserRole,
+        phone: data.user.phone,
+        doctorId: data.user.doctorId,
+        specialization: data.user.specialization,
+        consultationRoom: data.user.consultationRoom,
+      };
+
+      setUser(authUser);
+      setSessionCookie({
+        id: authUser.id,
+        email: authUser.email,
+        role: authUser.role,
+        fullName: authUser.fullName,
+        doctorId: authUser.doctorId,
+        specialization: authUser.specialization,
+        consultationRoom: authUser.consultationRoom,
+      });
+      setLoading(false);
+
+      return { success: true, role: authUser.role };
     } catch (err: any) {
       console.error('Sign in error:', err);
       return { success: false, error: err?.message || 'Login failed. Please check network connection.' };
     }
-
-    return { success: false, error: 'Invalid credentials. Please verify your email and password.' };
   }
 
   async function signOut() {
     clearSessionCookie();
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {}
     if (isSupabaseConfigured()) {
       const supabase = createClient();
       await (supabase.auth as any).signOut().catch(() => {});

@@ -2,34 +2,24 @@
 
 import { useState, useMemo } from 'react';
 import {
-  BarChart3,
   TrendingUp,
   Users,
   Calendar,
   Clock,
   DollarSign,
-  Activity,
   FileSpreadsheet,
   Download,
-  AlertTriangle,
   CheckCircle,
-  Phone,
-  MessageSquare,
   UserCheck,
   UserPlus,
-  Stethoscope,
   Flame,
-  ArrowUpRight,
-  ShieldCheck,
 } from 'lucide-react';
-import { Card, CardHeader, Button, StatusPill } from '@/components/ui';
-import { PageHeader } from '@/components/layout';
+import { Card, Button } from '@/components/ui';
 import {
   useVisits,
   usePatients,
   useDoctors,
   useAdmissions,
-  useHospitalSettings,
 } from '@/lib/query/hooks';
 import { isTodayOrWithin24Hours } from '@/lib/utils/date';
 import { clsx } from 'clsx';
@@ -41,13 +31,12 @@ export default function AnalyticsPage() {
   const { data: patients = [] } = usePatients();
   const { data: doctors = [] } = useDoctors();
   const { data: admissions = [] } = useAdmissions();
-  const { data: settings = { hospital_name: 'RADHAKRISHNA HOSPITAL' } as any } = useHospitalSettings();
 
   const [dateFilter, setDateFilter] = useState<DateFilter>('week');
+  const [referenceNow] = useState<number>(() => Date.now());
 
   // Filter visits based on selected date filter
   const filteredVisits = useMemo(() => {
-    const now = Date.now();
     return visits.filter((v) => {
       if (!v.created_at) return true;
       const d = new Date(v.created_at);
@@ -57,16 +46,16 @@ export default function AnalyticsPage() {
         return isTodayOrWithin24Hours(v.created_at);
       }
       if (dateFilter === 'week') {
-        const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+        const sevenDaysAgo = referenceNow - 7 * 24 * 60 * 60 * 1000;
         return d.getTime() >= sevenDaysAgo;
       }
       if (dateFilter === 'month') {
-        const thirtyDaysAgo = now - 30 * 24 * 60 * 60 * 1000;
+        const thirtyDaysAgo = referenceNow - 30 * 24 * 60 * 60 * 1000;
         return d.getTime() >= thirtyDaysAgo;
       }
       return true; // 'all'
     });
-  }, [visits, dateFilter]);
+  }, [visits, dateFilter, referenceNow]);
 
   const totalBedRevenue = admissions.reduce((sum, a) => sum + a.total_bed_charges, 0);
 
@@ -157,8 +146,6 @@ export default function AnalyticsPage() {
   // 3. REVENUE PER DOCTOR (Consultation Fees)
   // ────────────────────────────────────────────────────────────────────────
   const doctorRevenueStats = useMemo(() => {
-    let totalOpdRevenue = 0;
-
     const doctorsList = doctors.map((doc) => {
       const docVisits = filteredVisits.filter(
         (v) => v.doctor_id === doc.id || (doc.user_id && v.doctor_id === doc.user_id)
@@ -166,7 +153,6 @@ export default function AnalyticsPage() {
       const count = docVisits.length;
       const fee = doc.consultation_fee && doc.consultation_fee > 0 ? doc.consultation_fee : 500;
       const estimatedRevenue = count * fee;
-      totalOpdRevenue += estimatedRevenue;
 
       return {
         id: doc.id,
@@ -181,6 +167,8 @@ export default function AnalyticsPage() {
 
     // Sort by patient volume descending
     doctorsList.sort((a, b) => b.count - a.count);
+
+    const totalOpdRevenue = doctorsList.reduce((sum, d) => sum + d.estimatedRevenue, 0);
 
     return {
       doctorsList,
@@ -245,13 +233,12 @@ export default function AnalyticsPage() {
     });
 
     if (validWaitTimes.length === 0) {
-      // Sensible realistic baseline for OPD if clean demo timestamps
       return {
-        avgWaitMins: 14,
-        minWaitMins: 4,
-        maxWaitMins: 28,
-        onTimePct: 88,
-        sampleCount: filteredVisits.length,
+        avgWaitMins: 0,
+        minWaitMins: 0,
+        maxWaitMins: 0,
+        onTimePct: 0,
+        sampleCount: 0,
       };
     }
 

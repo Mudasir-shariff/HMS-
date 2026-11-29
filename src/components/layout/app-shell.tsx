@@ -6,17 +6,14 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   ClipboardList,
   Stethoscope,
-  Pill,
   BedDouble,
   BarChart3,
   Settings,
   Menu,
   X,
-  Bell,
   Activity,
   Shield,
   LogOut,
-  User,
   ShieldAlert,
   ArrowRight,
   PhoneCall,
@@ -28,12 +25,12 @@ import { useAuth } from '@/lib/auth/context';
 import { canAccess, ROLE_HOME } from '@/lib/auth/roles';
 import { ConnectionIndicator } from './connection-indicator';
 import { BrandLogo } from '@/components/ui/brand-logo';
-import type { UserRole } from '@/lib/types/database';
+import { Dialog } from '@/components/ui';
+import { useShellUi } from './shell-context';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   ClipboardList,
   Stethoscope,
-  Pill,
   BedDouble,
   BarChart3,
   Settings,
@@ -71,6 +68,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [supportModalOpen, setSupportModalOpen] = useState(false);
+  const { hideMobileBottomNav } = useShellUi();
 
   const isAuthPage = AUTH_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'));
 
@@ -127,22 +125,35 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
             )}
 
-            <Link href={ROLE_HOME[user.role] || '/'} className="flex items-center gap-2 sm:gap-2.5">
-              <div className="h-10 px-2 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] flex items-center justify-center shadow-xs shrink-0">
-                <BrandLogo className="h-7 w-auto object-contain" />
-              </div>
-              <div>
+            <div className="flex items-center gap-2 sm:gap-2.5">
+              <Link href={ROLE_HOME[user.role] || '/'} className="flex items-center gap-2 sm:gap-2.5">
+                <div className="h-10 px-2 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] flex items-center justify-center shadow-xs shrink-0">
+                  <BrandLogo className="h-7 w-auto object-contain" />
+                </div>
                 <span className="text-sm font-bold text-[var(--text-strong)] leading-tight block sm:hidden">
                   RK HMS
                 </span>
-                <span className="text-sm font-bold text-[var(--text-strong)] leading-tight hidden sm:block font-[family-name:var(--font-heading)]">
+              </Link>
+              <div className="hidden sm:block">
+                <Link
+                  href={ROLE_HOME[user.role] || '/'}
+                  className="text-sm font-bold text-[var(--text-strong)] leading-tight block font-[family-name:var(--font-heading)] hover:text-[var(--green-800)] transition-colors"
+                >
                   Radha Krishna HMS
-                </span>
-                <span className="text-[10px] text-[var(--text-muted)] font-medium hidden sm:block mt-0.5">
-                  {roleLabels[user.role]} · <a href="https://opti-x.in" target="_blank" rel="noopener noreferrer" className="text-[var(--green-700)] hover:underline font-semibold">opti-x.in</a>
+                </Link>
+                <span className="text-[10px] text-[var(--text-muted)] font-medium block mt-0.5">
+                  {roleLabels[user.role]} ·{' '}
+                  <a
+                    href="https://opti-x.in"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[var(--green-700)] hover:underline font-semibold"
+                  >
+                    opti-x.in
+                  </a>
                 </span>
               </div>
-            </Link>
+            </div>
           </div>
 
           {/* Center: Role-filtered Pill Navigation (Desktop) */}
@@ -354,7 +365,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* ── Main Content ── */}
-      <main className="px-3 sm:px-4 lg:px-8 py-4 sm:py-6 max-w-[1400px] mx-auto flex flex-col min-h-[calc(100dvh-64px)] justify-between pb-24 lg:pb-8">
+      <main
+        className={clsx(
+          'px-3 sm:px-4 lg:px-8 py-4 sm:py-6 max-w-[1400px] mx-auto flex flex-col min-h-[calc(100dvh-64px)] justify-between',
+          hideMobileBottomNav ? 'pb-36 sm:pb-28 pb-safe lg:pb-28' : 'pb-24 lg:pb-8'
+        )}
+      >
         <div>
           {!hasAccess ? (
             <div className="py-16 text-center max-w-md mx-auto">
@@ -410,8 +426,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </main>
 
       {/* ── Mobile Bottom Navigation Bar (Persistent quick-access) ── */}
-      {pillNavItems.length > 1 && (
-        <nav className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] pb-safe shadow-[0_-4px_16px_rgba(0,0,0,0.06)]">
+      {pillNavItems.length > 1 && !hideMobileBottomNav && (
+        <nav
+          aria-label="Mobile quick navigation"
+          className="fixed bottom-0 left-0 right-0 z-30 lg:hidden bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] pb-safe shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+        >
           <div className="flex items-center justify-around px-2 py-1 h-14">
             {pillNavItems.map((item) => {
               const Icon = ICON_MAP[item.iconName] ?? Activity;
@@ -451,80 +470,68 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </nav>
       )}
 
-      {/* ── Help & Support Modal ── */}
-      {supportModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4 animate-fadeIn">
-          <div className="bg-white rounded-[var(--r-card)] max-w-md w-full p-6 shadow-2xl border border-[var(--line-soft)] space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-[var(--line-soft)]">
-              <div className="flex items-center gap-2.5">
-                <div className="h-9 w-9 rounded-full bg-[var(--green-100)] text-[var(--green-800)] flex items-center justify-center">
-                  <PhoneCall size={18} />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-sm text-[var(--text-strong)]">Radha Krishna HMS Support</h3>
-                  <p className="text-[11px] text-[var(--text-muted)]">opti-x.in Technical Helpdesk</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSupportModalOpen(false)}
-                className="h-8 w-8 rounded-full flex items-center justify-center text-[var(--text-muted)] hover:bg-[var(--bg-tile)]"
-              >
-                <X size={16} />
-              </button>
+      {/* ── Help & Support Dialog ── */}
+      <Dialog
+        open={supportModalOpen}
+        onClose={() => setSupportModalOpen(false)}
+        title="Radha Krishna HMS Support"
+        description="opti-x.in Technical Helpdesk"
+        maxWidth="md"
+        headerSlot={
+          <div className="h-9 w-9 rounded-full bg-[var(--green-100)] text-[var(--green-800)] flex items-center justify-center shrink-0">
+            <PhoneCall size={18} />
+          </div>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <div className="p-3.5 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] flex items-start gap-3">
+            <div className="h-7 w-7 rounded-full bg-[var(--green-800)] text-white flex items-center justify-center shrink-0 mt-0.5">
+              <PhoneCall size={14} />
             </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="p-3.5 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] flex items-start gap-3">
-                <div className="h-7 w-7 rounded-full bg-[var(--green-800)] text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <PhoneCall size={14} />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold text-[var(--text-strong)]">Direct Helpline</p>
-                  <a href="tel:8123649448" className="text-base font-bold text-[var(--green-800)] hover:underline block mt-0.5">
-                    8123649448
-                  </a>
-                  <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                    Calling Timings: <strong>9:00 PM – 10:00 PM (Night)</strong>
-                  </p>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] flex items-start gap-3">
-                <div className="h-7 w-7 rounded-full bg-[var(--green-800)] text-white flex items-center justify-center shrink-0 mt-0.5">
-                  <Mail size={14} />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold text-[var(--text-strong)]">Email Support</p>
-                  <a href="mailto:hello@opti-x.in" className="text-xs font-semibold text-[var(--green-800)] hover:underline break-all block mt-0.5">
-                    hello@opti-x.in
-                  </a>
-                  <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                    Available 24/7 for ticket queries, bug reports & feature requests
-                  </p>
-                </div>
-              </div>
-
-              <div className="p-3 rounded-[var(--r-tile)] bg-white border border-[var(--line-soft)] text-center text-[11px] text-[var(--text-muted)]">
-                Engineered with precision by{' '}
-                <a href="https://opti-x.in" target="_blank" rel="noopener noreferrer" className="font-bold text-[var(--green-800)] hover:underline">
-                  opti-x.in
-                </a>
-              </div>
-            </div>
-
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => setSupportModalOpen(false)}
-                className="w-full h-9 rounded-[var(--r-control)] bg-[var(--green-900)] text-white text-xs font-medium hover:brightness-95 transition-all"
-              >
-                Close Support
-              </button>
+            <div className="flex-1">
+              <p className="font-semibold text-[var(--text-strong)]">Direct Helpline</p>
+              <a href="tel:8123649448" className="text-base font-bold text-[var(--green-800)] hover:underline block mt-0.5">
+                8123649448
+              </a>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                Calling Timings: <strong>9:00 PM – 10:00 PM (Night)</strong>
+              </p>
             </div>
           </div>
+
+          <div className="p-3.5 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] flex items-start gap-3">
+            <div className="h-7 w-7 rounded-full bg-[var(--green-800)] text-white flex items-center justify-center shrink-0 mt-0.5">
+              <Mail size={14} />
+            </div>
+            <div className="flex-1">
+              <p className="font-semibold text-[var(--text-strong)]">Email Support</p>
+              <a href="mailto:hello@opti-x.in" className="text-xs font-semibold text-[var(--green-800)] hover:underline break-all block mt-0.5">
+                hello@opti-x.in
+              </a>
+              <p className="text-[11px] text-[var(--text-muted)] mt-1">
+                Available 24/7 for ticket queries, bug reports &amp; feature requests
+              </p>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-[var(--r-tile)] bg-white border border-[var(--line-soft)] text-center text-[11px] text-[var(--text-muted)]">
+            Engineered with precision by{' '}
+            <a href="https://opti-x.in" target="_blank" rel="noopener noreferrer" className="font-bold text-[var(--green-800)] hover:underline">
+              opti-x.in
+            </a>
+          </div>
         </div>
-      )}
+
+        <div className="pt-4">
+          <button
+            type="button"
+            onClick={() => setSupportModalOpen(false)}
+            className="w-full h-10 rounded-[var(--r-control)] bg-[var(--green-900)] text-white text-xs font-medium hover:brightness-95 transition-all"
+          >
+            Close Support
+          </button>
+        </div>
+      </Dialog>
     </div>
   );
 }
