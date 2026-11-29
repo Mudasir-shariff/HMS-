@@ -1,12 +1,20 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
 import { queryKeys } from '@/lib/query/keys';
 import type { Visit, Patient, Prescription, PrescriptionItem, FollowUpReminder } from '@/lib/types/database';
+import {
+  type ConnectionStatus,
+  REALTIME_SUBSCRIBE_TIMEOUT_MS,
+  computeSubscriptionTransition,
+  isSupabaseClientConfigured,
+} from './connection-state';
 
-export type ConnectionStatus = 'connected' | 'reconnecting' | 'offline';
+export type { ConnectionStatus };
+
+const SHARED_HOSPITAL_CHANNEL = 'hospital-live-sync';
 
 let activeRealtimeChannel: any = null;
 
@@ -51,49 +59,128 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<ConnectionStatus>('reconnecting');
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [connectionEpoch, setConnectionEpoch] = useState(0);
+
+  const statusRef = useRef<ConnectionStatus>('reconnecting');
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const updateStatus = useCallback((next: ConnectionStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
 
   const refetchAllActive = useCallback(() => {
     queryClient.refetchQueries({ type: 'active' });
     setLastSyncedAt(new Date());
   }, [queryClient]);
 
-  // Window Focus & Online/Offline listeners
+  const triggerReconnect = useCallback(
+    (options?: { refetch?: boolean; resetRetries?: boolean }) => {
+      clearRetryTimer();
+      if (options?.resetRetries) {
+        retryCountRef.current = 0;
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        activeRealtimeChannel = null;
+        updateStatus('offline');
+        return;
+      }
+
+      updateStatus('reconnecting');
+      setConnectionEpoch((prev) => prev + 1);
+      if (options?.refetch) {
+        refetchAllActive();
+      }
+    },
+    [clearRetryTimer, refetchAllActive, updateStatus]
+  );
+
+  // Window Focus, Tab Visibility & Online/Offline recovery listeners
   useEffect(() => {
     function handleOnline() {
-      setStatus('reconnecting');
-      refetchAllActive();
+      triggerReconnect({ refetch: true, resetRetries: true });
     }
 
     function handleOffline() {
-      setStatus('offline');
+      clearRetryTimer();
+      activeRealtimeChannel = null;
+      updateStatus('offline');
     }
 
     function handleFocus() {
       refetchAllActive();
+      if (typeof navigator !== 'undefined' && navigator.onLine && statusRef.current !== 'connected') {
+        triggerReconnect({ refetch: false, resetRetries: true });
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState !== 'visible') return;
+      refetchAllActive();
+      const channelJoined = activeRealtimeChannel?.state === 'joined';
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.onLine &&
+        (statusRef.current !== 'connected' || !channelJoined)
+      ) {
+        triggerReconnect({ refetch: false, resetRetries: true });
+      }
     }
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
     window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      clearRetryTimer();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [refetchAllActive]);
+  }, [clearRetryTimer, refetchAllActive, triggerReconnect, updateStatus]);
 
   // Main Persistent Realtime Channel (One channel per session across all tables)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    if (!navigator.onLine) {
-      setStatus('offline');
-      return;
+    let isDisposed = false;
+
+    if (!navigator.onLine || !isSupabaseClientConfigured()) {
+      queueMicrotask(() => {
+        if (!isDisposed) {
+          activeRealtimeChannel = null;
+          updateStatus('offline');
+        }
+      });
+      return () => {
+        isDisposed = true;
+      };
     }
 
     const supabase = createClient();
-    const SHARED_HOSPITAL_CHANNEL = 'hospital-live-sync';
+
+    // Remove any lingering instance of the shared channel before subscribing cleanly
+    for (const stale of supabase.getChannels()) {
+      if (stale.topic === `realtime:${SHARED_HOSPITAL_CHANNEL}` || stale.topic === SHARED_HOSPITAL_CHANNEL) {
+        try {
+          void supabase.removeChannel(stale);
+        } catch {
+          // Ignore stale cleanup failures
+        }
+      }
+    }
+
     const channel = supabase.channel(SHARED_HOSPITAL_CHANNEL, {
       config: {
         broadcast: { self: true },
@@ -454,29 +541,89 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       }
     );
 
-    // Subscribe to channel and handle connection state
-    channel.subscribe((subStatus) => {
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handleLifecycleEvent = (subStatus: string) => {
+      if (isDisposed) return;
+
+      if (
+        subStatus === 'SUBSCRIBED' ||
+        subStatus === 'CHANNEL_ERROR' ||
+        subStatus === 'CLOSED' ||
+        subStatus === 'TIMED_OUT'
+      ) {
+        if (watchdogTimer) {
+          clearTimeout(watchdogTimer);
+          watchdogTimer = null;
+        }
+      }
+
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const transition = computeSubscriptionTransition(subStatus, online, retryCountRef.current);
+
       if (subStatus === 'SUBSCRIBED') {
         activeRealtimeChannel = channel;
-        setStatus('connected');
+        retryCountRef.current = 0;
+        clearRetryTimer();
+        updateStatus('connected');
         setLastSyncedAt(new Date());
-      } else if (subStatus === 'CLOSED' || subStatus === 'CHANNEL_ERROR') {
-        setStatus('offline');
-      } else if (subStatus === 'TIMED_OUT') {
-        setStatus('reconnecting');
+        return;
       }
+
+      if (activeRealtimeChannel === channel) {
+        activeRealtimeChannel = null;
+      }
+
+      if (transition.shouldScheduleRetry) {
+        if (!retryTimerRef.current) {
+          retryCountRef.current = transition.nextRetryAttempt;
+          updateStatus(transition.status);
+          if (transition.retryDelayMs !== null) {
+            retryTimerRef.current = setTimeout(() => {
+              retryTimerRef.current = null;
+              if (typeof navigator !== 'undefined' && !navigator.onLine) {
+                updateStatus('offline');
+                return;
+              }
+              setConnectionEpoch((prev) => prev + 1);
+            }, transition.retryDelayMs);
+          }
+        }
+        return;
+      }
+
+      retryCountRef.current = transition.nextRetryAttempt;
+      updateStatus(transition.status);
+    };
+
+    watchdogTimer = setTimeout(() => {
+      watchdogTimer = null;
+      if (!isDisposed && activeRealtimeChannel !== channel) {
+        handleLifecycleEvent('TIMED_OUT');
+      }
+    }, REALTIME_SUBSCRIBE_TIMEOUT_MS);
+
+    // Subscribe to channel and handle connection state
+    channel.subscribe((subStatus) => {
+      handleLifecycleEvent(subStatus);
     });
 
     return () => {
-      activeRealtimeChannel = null;
-      supabase.removeChannel(channel);
+      isDisposed = true;
+      if (watchdogTimer) clearTimeout(watchdogTimer);
+      if (visitDebounceTimer) clearTimeout(visitDebounceTimer);
+      if (patientDebounceTimer) clearTimeout(patientDebounceTimer);
+      if (rxDebounceTimer) clearTimeout(rxDebounceTimer);
+      if (activeRealtimeChannel === channel) {
+        activeRealtimeChannel = null;
+      }
+      void supabase.removeChannel(channel);
     };
-  }, [queryClient]);
+  }, [queryClient, connectionEpoch, clearRetryTimer, updateStatus]);
 
   const reconnect = useCallback(() => {
-    setStatus('reconnecting');
-    refetchAllActive();
-  }, [refetchAllActive]);
+    triggerReconnect({ refetch: true, resetRetries: true });
+  }, [triggerReconnect]);
 
   return (
     <RealtimeContext.Provider value={{ status, lastSyncedAt, reconnect, broadcast: broadcastChange }}>

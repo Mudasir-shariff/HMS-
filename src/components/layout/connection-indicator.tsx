@@ -32,17 +32,20 @@ export function ConnectionIndicator({ className }: { className?: string }) {
     },
   }[status];
 
+  const statusTitle =
+    status === 'connected'
+      ? `Live connected. Last synced at ${lastSyncedAt?.toLocaleTimeString() || 'now'}. Click to refresh.`
+      : status === 'reconnecting'
+      ? 'Connecting to live server... Click to force refresh.'
+      : 'Disconnected from server. Click to retry connection.';
+
   return (
     <div className="flex items-center gap-2">
       <button
+        type="button"
         onClick={reconnect}
-        title={
-          status === 'connected'
-            ? `Live connected. Last synced at ${lastSyncedAt?.toLocaleTimeString() || 'now'}. Click to refresh.`
-            : status === 'reconnecting'
-            ? 'Connecting to live server... Click to force refresh.'
-            : 'Disconnected from server. Click to retry connection.'
-        }
+        aria-label={statusTitle}
+        title={statusTitle}
         className={clsx(
           'inline-flex items-center gap-1.5 px-1.5 sm:px-2.5 py-1 rounded-full text-[11px] font-medium border transition-all duration-200 select-none shadow-xs cursor-pointer hover:opacity-90',
           config.bgColor,
