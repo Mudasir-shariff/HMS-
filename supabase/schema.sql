@@ -24,12 +24,20 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 DO $$
 BEGIN
-  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.dispensing_items;
-  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.dispensings;
-  ALTER PUBLICATION supabase_realtime DROP TABLE IF EXISTS public.drugs;
-EXCEPTION
-  WHEN undefined_object THEN NULL;
-  WHEN undefined_table THEN NULL;
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    BEGIN
+      ALTER PUBLICATION supabase_realtime DROP TABLE public.dispensing_items;
+    EXCEPTION WHEN undefined_table THEN NULL; WHEN undefined_object THEN NULL; WHEN others THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime DROP TABLE public.dispensings;
+    EXCEPTION WHEN undefined_table THEN NULL; WHEN undefined_object THEN NULL; WHEN others THEN NULL;
+    END;
+    BEGIN
+      ALTER PUBLICATION supabase_realtime DROP TABLE public.drugs;
+    EXCEPTION WHEN undefined_table THEN NULL; WHEN undefined_object THEN NULL; WHEN others THEN NULL;
+    END;
+  END IF;
 END $$;
 
 DROP FUNCTION IF EXISTS public.dispense_prescription_atomic(UUID, UUID, UUID, TEXT, JSONB);
