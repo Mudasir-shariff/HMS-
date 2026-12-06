@@ -69,12 +69,16 @@ export default function ReceptionPage() {
   const { data: patients = [] } = usePatients();
   const { data: doctors = [] } = useDoctors();
   const { data: hospitalSettings } = useHospitalSettings();
+  const canSyncFollowUps = Boolean(
+    user && (user.role === 'receptionist' || user.role === 'admin')
+  );
   const {
     data: serverReminders = [],
     isLoading: remindersLoading,
     isError: remindersError,
+    error: remindersErrorObj,
     refetch: refetchReminders,
-  } = useFollowUpReminders(true);
+  } = useFollowUpReminders(canSyncFollowUps);
 
   // Top Section Selector: OPD Queue vs Follow-up Reminders
   const [activeTab, setActiveTab] = useState<ReceptionTab>('queue');
@@ -1530,9 +1534,14 @@ export default function ReceptionPage() {
             {remindersError && serverReminders.length === 0 && (
               <div
                 role="alert"
-                className="mb-3 rounded-[var(--r-control)] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-text)] flex items-center justify-between gap-2"
+                className="mb-3 rounded-[var(--r-control)] border border-[var(--warning-border)] bg-[var(--warning-bg)] px-3.5 py-2.5 text-xs text-[var(--warning-text)] flex items-center justify-between gap-2 flex-wrap"
               >
-                <span>Shared follow-up reminder sync is temporarily unavailable across desks.</span>
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">Shared follow-up reminder sync is temporarily unavailable across desks.</span>
+                  {remindersErrorObj instanceof Error && remindersErrorObj.message && (
+                    <span className="opacity-85">{remindersErrorObj.message}</span>
+                  )}
+                </div>
                 <Button size="sm" variant="secondary" icon={<RefreshCw size={12} />} onClick={() => refetchReminders()}>
                   Retry Sync
                 </Button>

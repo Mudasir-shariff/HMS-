@@ -80,18 +80,24 @@ export async function proxy(request: NextRequest) {
 
         role = profile.role as UserRole;
 
-        // Cache verified role for 5 minutes (300 seconds)
+        const isSecure =
+          request.nextUrl.protocol === 'https:' ||
+          request.headers.get('x-forwarded-proto') === 'https';
+
+        // Cache verified role across desk session (30 days)
         response.cookies.set('hms_verified_role', role, {
-          maxAge: 300,
+          maxAge: 60 * 60 * 24 * 30,
           path: '/',
           httpOnly: true,
           sameSite: 'lax',
+          secure: isSecure,
         });
         response.cookies.set('hms_verified_uid', session.user.id, {
-          maxAge: 300,
+          maxAge: 60 * 60 * 24 * 30,
           path: '/',
           httpOnly: true,
           sameSite: 'lax',
+          secure: isSecure,
         });
       }
 

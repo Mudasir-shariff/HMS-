@@ -465,25 +465,37 @@ export async function fetchDeletedPatients(): Promise<Patient[]> {
 }
 
 export async function fetchFollowUpReminders(): Promise<FollowUpReminder[]> {
-  const response = await fetch('/api/follow-ups/reminders', {
-    method: 'GET',
-    credentials: 'include',
-    cache: 'no-store',
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch('/api/follow-ups/reminders', {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
 
-  if (!response.ok) {
-    let message = 'Unable to load shared follow-up reminder status.';
-    try {
-      const payload = await response.json();
-      if (payload?.error) message = payload.error;
-    } catch {
-      // ignore non-json error
+    if (!response.ok) {
+      let message = 'Unable to load shared follow-up reminder status.';
+      try {
+        const payload = await response.json();
+        if (payload?.error) message = payload.error;
+      } catch {
+        // ignore non-json error
+      }
+      throw new Error(message);
     }
-    throw new Error(message);
-  }
 
-  const data = await response.json();
-  return Array.isArray(data?.reminders) ? (data.reminders as FollowUpReminder[]) : [];
+    const data = await response.json();
+    return Array.isArray(data?.reminders) ? (data.reminders as FollowUpReminder[]) : [];
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Timed out while syncing follow-up reminders across desks.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 

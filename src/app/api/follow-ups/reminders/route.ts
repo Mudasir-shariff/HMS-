@@ -23,7 +23,31 @@ export async function GET(request: NextRequest) {
 
   try {
     const { reminders, storage } = await listFollowUpReminders();
-    return NextResponse.json({ reminders, storage });
+    const response = NextResponse.json({ reminders, storage });
+
+    // Backfill httpOnly verified cookies if authenticated via DB-verified fallback
+    if (!request.cookies.get('hms_verified_uid')?.value || !request.cookies.get('hms_verified_role')?.value) {
+      const isSecure =
+        request.nextUrl.protocol === 'https:' ||
+        request.headers.get('x-forwarded-proto') === 'https';
+      const maxAge = 60 * 60 * 24 * 30;
+      response.cookies.set('hms_verified_role', staff.role, {
+        path: '/',
+        maxAge,
+        sameSite: 'lax',
+        httpOnly: true,
+        secure: isSecure,
+      });
+      response.cookies.set('hms_verified_uid', staff.userId, {
+        path: '/',
+        maxAge,
+        sameSite: 'lax',
+        httpOnly: true,
+        secure: isSecure,
+      });
+    }
+
+    return response;
   } catch (err: any) {
     return NextResponse.json(
       { error: err?.message || 'Failed to load follow-up reminders.' },

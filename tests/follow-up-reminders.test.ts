@@ -1,9 +1,35 @@
 import { describe, it, expect } from 'vitest';
 import {
+  authenticateStaffRequest,
   computeNextReminderState,
   canManageFollowUps,
   UpdateFollowUpReminderSchema,
 } from '../src/lib/follow-ups/server';
+
+function makeMockRequest(cookieMap: Record<string, string>) {
+  return {
+    cookies: {
+      get(name: string) {
+        return cookieMap[name] !== undefined ? { name, value: cookieMap[name] } : undefined;
+      },
+      getAll() {
+        return Object.entries(cookieMap).map(([name, value]) => ({ name, value }));
+      },
+    },
+  } as any;
+}
+
+function makeMockDb(profile: Record<string, any> | null, error: any = null) {
+  return {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          maybeSingle: async () => ({ data: profile, error }),
+        }),
+      }),
+    }),
+  } as any;
+}
 
 describe('Cross-Desk Follow-Up Reminder Logic & Permissions', () => {
   const visitId = '11111111-1111-4111-a111-111111111111';
@@ -83,5 +109,57 @@ describe('Cross-Desk Follow-Up Reminder Logic & Permissions', () => {
     expect(UpdateFollowUpReminderSchema.safeParse({ status: 'sent' }).success).toBe(true);
     expect(UpdateFollowUpReminderSchema.safeParse({ openedWhatsapp: true }).success).toBe(true);
     expect(UpdateFollowUpReminderSchema.safeParse({ status: 'bogus_status' }).success).toBe(false);
+  });
+
+  it('authenticates staff from httpOnly verified cookies directly', async () => {
+    const req = makeMockRequest({
+      hms_verified_role: 'receptionist',
+      hms_verified_uid: '10000000-0000-4000-a000-000000000001',
+      hms_session_user: encodeURIComponent(JSON.stringify({ fullName: 'RK Hospital Reception' })),
+    });
+    const staff = await authenticateStaffRequest(req, null);
+    expect(staff).toEqual({
+      userId: '10000000-0000-4000-a000-000000000001',
+      role: 'receptionist',
+      displayName: 'RK Hospital Reception',
+    });
+  });
+
+  it('falls back to DB-verified active profile when hms_verified_* cookies are absent', async () => {
+    const uid = '10000000-0000-4000-a000-000000000001';
+    const req = makeMockRequest({
+      hms_session_user: encodeURIComponent(
+        JSON.stringify({ id: uid, role: 'receptionist', fullName: 'RK Hospital Reception' })
+      ),
+    });
+    const db = makeMockDb({
+      id: uid,
+      role: 'receptionist',
+      full_name: 'RK Hospital Reception',
+      is_active: true,
+      deleted_at: null,
+    });
+    const staff = await authenticateStaffRequest(req, db);
+    expect(staff).toEqual({
+      userId: uid,
+      role: 'receptionist',
+      displayName: 'RK Hospital Reception',
+    });
+  });
+
+  it('rejects inactive or unknown staff profiles on fallback cookie auth', async () => {
+    const uid = '10000000-0000-4000-a000-000000000001';
+    const req = makeMockRequest({
+      hms_session_user: JSON.stringify({ id: uid, role: 'receptionist' }),
+    });
+    const inactiveDb = makeMockDb({
+      id: uid,
+      role: 'receptionist',
+      full_name: 'Deactivated',
+      is_active: false,
+      deleted_at: null,
+    });
+    expect(await authenticateStaffRequest(req, inactiveDb)).toBeNull();
+    expect(await authenticateStaffRequest(req, makeMockDb(null))).toBeNull();
   });
 });

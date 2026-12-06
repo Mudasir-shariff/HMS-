@@ -59,32 +59,76 @@ export function getServerSupabase(): SupabaseClient | null {
   });
 }
 
-function parseSessionDisplayName(request: NextRequest): string | null {
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+interface ParsedSessionCookie {
+  id?: string;
+  role?: string;
+  fullName?: string;
+  email?: string;
+}
+
+function parseSessionCookie(request: NextRequest): ParsedSessionCookie | null {
   const raw = request.cookies.get('hms_session_user')?.value;
   if (!raw) return null;
-  try {
-    const parsed = JSON.parse(decodeURIComponent(raw));
-    return parsed?.fullName || parsed?.email || null;
-  } catch {
+  for (const candidate of [
+    () => JSON.parse(decodeURIComponent(raw)),
+    () => JSON.parse(raw),
+  ]) {
     try {
-      const parsed = JSON.parse(raw);
-      return parsed?.fullName || parsed?.email || null;
+      const parsed = candidate();
+      if (parsed && typeof parsed === 'object') {
+        return parsed as ParsedSessionCookie;
+      }
     } catch {
-      return null;
+      // Try next parser
     }
   }
+  return null;
+}
+
+async function verifyActiveStaffProfile(
+  db: SupabaseClient,
+  userId: string,
+  fallbackDisplayName?: string | null
+): Promise<AuthenticatedStaff | null> {
+  if (!UUID_REGEX.test(userId)) return null;
+
+  const { data: profile, error } = await db
+    .from('user_profiles')
+    .select('id, role, full_name, is_active, deleted_at')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (
+    error ||
+    !profile ||
+    profile.deleted_at ||
+    !profile.is_active ||
+    !VALID_ROLES.includes(profile.role as UserRole)
+  ) {
+    return null;
+  }
+
+  return {
+    userId: profile.id,
+    role: profile.role as UserRole,
+    displayName: profile.full_name || fallbackDisplayName || 'Hospital Staff',
+  };
 }
 
 /**
  * Authenticates the API caller using server-verified httpOnly cookies first,
- * falling back to Supabase Auth SSR session verification against user_profiles.
+ * falling back to Supabase Auth SSR session verification or DB-verified staff session cookie.
  */
 export async function authenticateStaffRequest(
-  request: NextRequest
+  request: NextRequest,
+  dbOverride?: SupabaseClient | null
 ): Promise<AuthenticatedStaff | null> {
   const verifiedRole = request.cookies.get('hms_verified_role')?.value as UserRole | undefined;
   const verifiedUid = request.cookies.get('hms_verified_uid')?.value;
-  const displayName = parseSessionDisplayName(request);
+  const sessionCookie = parseSessionCookie(request);
+  const displayName = sessionCookie?.fullName || sessionCookie?.email || null;
 
   if (verifiedRole && VALID_ROLES.includes(verifiedRole) && verifiedUid) {
     return {
@@ -94,10 +138,11 @@ export async function authenticateStaffRequest(
     };
   }
 
+  const db = dbOverride !== undefined ? dbOverride : getServerSupabase();
   const url = getSupabaseUrl();
   const publicKey = getSupabasePublicKey();
 
-  if (url && publicKey) {
+  if (url && publicKey && db) {
     try {
       const ssr = createServerClient(url, publicKey, {
         cookies: {
@@ -112,26 +157,18 @@ export async function authenticateStaffRequest(
       } = await ssr.auth.getSession();
 
       if (session?.user?.id) {
-        const db = getServerSupabase();
-        if (db) {
-          const { data: profile } = await db
-            .from('user_profiles')
-            .select('id, role, full_name, is_active')
-            .eq('id', session.user.id)
-            .maybeSingle();
-
-          if (profile && profile.is_active && VALID_ROLES.includes(profile.role as UserRole)) {
-            return {
-              userId: profile.id,
-              role: profile.role as UserRole,
-              displayName: profile.full_name || displayName || 'Hospital Staff',
-            };
-          }
-        }
+        const verified = await verifyActiveStaffProfile(db, session.user.id, displayName);
+        if (verified) return verified;
       }
     } catch {
-      // Ignore SSR auth lookup failure and fall through to unauthorized
+      // Ignore SSR auth lookup failure and fall through to DB-verified session cookie check
     }
+  }
+
+  // Fallback for active desk sessions missing httpOnly verified cookies (e.g. legacy cookie or admin switchUser)
+  if (db && sessionCookie?.id) {
+    const verified = await verifyActiveStaffProfile(db, sessionCookie.id, displayName);
+    if (verified) return verified;
   }
 
   return null;
@@ -204,6 +241,37 @@ function normalizeRow(row: any): FollowUpReminder {
   };
 }
 
+async function fetchAuditReminderMap(
+  supabase: SupabaseClient,
+  visitId?: string
+): Promise<Map<string, FollowUpReminder>> {
+  let query = supabase
+    .from('audit_logs')
+    .select('record_id, new_data, created_at')
+    .eq('table_name', 'follow_up_reminders')
+    .eq('action', 'FOLLOW_UP_REMINDER_UPSERT')
+    .order('created_at', { ascending: false });
+
+  if (visitId) {
+    query = query.eq('record_id', visitId).limit(1);
+  } else {
+    query = query.limit(500);
+  }
+
+  const auditRes = await query;
+  if (auditRes.error) {
+    throw new Error(auditRes.error.message || 'Failed to read follow-up reminder history.');
+  }
+
+  const byVisit = new Map<string, FollowUpReminder>();
+  for (const row of auditRes.data || []) {
+    const resolvedVisitId = row.new_data?.visit_id || row.record_id;
+    if (!resolvedVisitId || byVisit.has(resolvedVisitId)) continue;
+    byVisit.set(resolvedVisitId, normalizeRow({ ...row.new_data, visit_id: resolvedVisitId }));
+  }
+  return byVisit;
+}
+
 export async function listFollowUpReminders(): Promise<{
   reminders: FollowUpReminder[];
   storage: 'table' | 'audit_logs' | 'memory';
@@ -224,8 +292,28 @@ export async function listFollowUpReminders(): Promise<{
     .order('updated_at', { ascending: false });
 
   if (!tableRes.error && Array.isArray(tableRes.data)) {
+    const byVisit = new Map<string, FollowUpReminder>();
+    for (const row of tableRes.data) {
+      const normalized = normalizeRow(row);
+      byVisit.set(normalized.visit_id, normalized);
+    }
+
+    // Preserve any pre-migration reminder snapshots recorded in audit_logs before the table existed
+    try {
+      const legacyMap = await fetchAuditReminderMap(supabase);
+      for (const [visitId, rem] of legacyMap) {
+        if (!byVisit.has(visitId)) {
+          byVisit.set(visitId, rem);
+        }
+      }
+    } catch {
+      // Non-fatal: dedicated table already succeeded
+    }
+
     return {
-      reminders: tableRes.data.map(normalizeRow),
+      reminders: Array.from(byVisit.values()).sort(
+        (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+      ),
       storage: 'table',
     };
   }
@@ -235,24 +323,7 @@ export async function listFollowUpReminders(): Promise<{
   }
 
   // Fallback before SQL migration runs: read latest snapshot per visit_id from audit_logs
-  const auditRes = await supabase
-    .from('audit_logs')
-    .select('record_id, new_data, created_at')
-    .eq('table_name', 'follow_up_reminders')
-    .eq('action', 'FOLLOW_UP_REMINDER_UPSERT')
-    .order('created_at', { ascending: false })
-    .limit(500);
-
-  if (auditRes.error) {
-    throw new Error(auditRes.error.message || 'Failed to read follow-up reminder history.');
-  }
-
-  const byVisit = new Map<string, FollowUpReminder>();
-  for (const row of auditRes.data || []) {
-    const visitId = row.new_data?.visit_id || row.record_id;
-    if (!visitId || byVisit.has(visitId)) continue;
-    byVisit.set(visitId, normalizeRow({ ...row.new_data, visit_id: visitId }));
-  }
+  const byVisit = await fetchAuditReminderMap(supabase);
 
   return {
     reminders: Array.from(byVisit.values()),
@@ -304,7 +375,14 @@ export async function upsertFollowUpReminder(
     .maybeSingle();
 
   if (!existingTable.error) {
-    const existing = existingTable.data ? normalizeRow(existingTable.data) : undefined;
+    let existing = existingTable.data ? normalizeRow(existingTable.data) : undefined;
+    if (!existing) {
+      try {
+        existing = (await fetchAuditReminderMap(supabase, visitId)).get(visitId);
+      } catch {
+        // Ignore legacy lookup failure
+      }
+    }
     const next = computeNextReminderState(existing, visitId, input, staff.displayName);
 
     const upsertRes = await supabase
@@ -325,19 +403,7 @@ export async function upsertFollowUpReminder(
   }
 
   // Pre-migration fallback via audit_logs so multi-desk sync works before manual SQL execution
-  const auditExisting = await supabase
-    .from('audit_logs')
-    .select('new_data')
-    .eq('table_name', 'follow_up_reminders')
-    .eq('action', 'FOLLOW_UP_REMINDER_UPSERT')
-    .eq('record_id', visitId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  const existing = auditExisting.data?.new_data
-    ? normalizeRow({ ...auditExisting.data.new_data, visit_id: visitId })
-    : undefined;
+  const existing = (await fetchAuditReminderMap(supabase, visitId)).get(visitId);
   const next = computeNextReminderState(existing, visitId, input, staff.displayName);
 
   const insertAudit = await supabase.from('audit_logs').insert({
