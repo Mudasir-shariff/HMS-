@@ -361,6 +361,7 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     const html = renderPrescriptionPrintHtml(saved.prescription, { paperSize: 'A4' });
     expect(html).toContain('<thead>');
     expect(html).toContain('display: table-header-group');
+    expect(html).toContain('min-height: 277mm');
     expect(html).toContain('Morning &amp; Night · After food');
     expect(html).not.toContain('1-0-1');
     expect(html).not.toContain('opti-x');
@@ -384,6 +385,24 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(legacy.dosageForm).toBe('injection');
     expect(legacy.route).toBe(''); // Never guessed!
     expect(legacy.prescribedDose).toBe(''); // Never fabricated!
+    expect(legacy.foodRelation).toBe('not_applicable');
+
+    const legacyInhaler = convertDbItemToStructured({
+      id: 'leg-inh-1',
+      drug_name: 'Salbutamol Inhaler (Asthalin 100mcg)',
+      dose_morning: true,
+      dose_afternoon: false,
+      dose_night: true,
+      dose_relation: 'after_food',
+      num_days: 5,
+      quantity: 1,
+      item_type: 'other',
+    });
+    expect(legacyInhaler.dosageForm).toBe('inhaler');
+    expect(legacyInhaler.foodRelation).toBe('not_applicable');
+    const inhRow = formatStructuredMedicationRow(legacyInhaler);
+    expect(inhRow.frequencyAndTiming).toBe('Morning & Night');
+    expect(inhRow.routeAndInstructions).toBe('Dispense: 1 inhaler');
     expect(searchFormulary('Aceclofenac', 'tablet').length).toBeGreaterThan(0);
   });
 

@@ -79,7 +79,12 @@ export function PrescriptionDocument({
       ? '@page { size: 80mm auto; margin: 2mm; }'
       : paperSize === 'A5'
       ? '@page { size: A5 portrait; margin: 6mm; }'
-      : '@page { size: A4 portrait; margin: 10mm; }';
+      : '@page { size: A4 portrait; margin: 8mm; }';
+
+  const activeStampCount =
+    (data.stampAvoid ? 1 : 0) +
+    (data.stampNoMassage ? 1 : 0) +
+    (data.stampAllergyAlert ? 1 : 0);
 
   if (paperSize === 'thermal') {
     return (
@@ -192,7 +197,7 @@ export function PrescriptionDocument({
       className={`bg-white text-slate-900 font-sans mx-auto shadow-md border border-gray-300 flex flex-col justify-between ${
         paperSize === 'A5'
           ? 'paper-a5 w-full max-w-[148mm] min-h-[210mm] p-5 text-[10.5px]'
-          : 'paper-a4 w-full max-w-[210mm] min-h-[297mm] p-8 sm:p-10 text-xs'
+          : 'paper-a4 w-full max-w-[210mm] min-h-[297mm] p-6 sm:p-8 text-xs'
       }`}
     >
       <style>{`@media print { ${pageCss} thead { display: table-header-group; } }`}</style>
@@ -438,8 +443,16 @@ export function PrescriptionDocument({
               </div>
             )}
 
-            {(data.stampAvoid || data.stampNoMassage || data.stampAllergyAlert) && (
-              <div className="pt-2 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {activeStampCount > 0 && (
+              <div
+                className={`pt-2 border-t border-slate-200 grid gap-2 ${
+                  activeStampCount === 1
+                    ? 'grid-cols-1'
+                    : activeStampCount === 2
+                    ? 'grid-cols-1 sm:grid-cols-2'
+                    : 'grid-cols-1 sm:grid-cols-3'
+                }`}
+              >
                 {data.stampAvoid && (
                   <div className="border-2 border-indigo-900 rounded p-2 bg-indigo-50/20 text-indigo-950">
                     <p className="font-extrabold uppercase underline text-[10.5px] mb-0.5">AVOID</p>
@@ -495,8 +508,8 @@ export function PrescriptionDocument({
         )}
       </div>
 
-      {/* 10. Signature Block (Single Footer — No Duplicate Disclaimers) */}
-      <div className="mt-6 pt-3 border-t border-slate-300 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs signature-block avoid-break">
+      {/* 10. Signature Block (Single Footer — Anchored at Bottom of A4 Sheet) */}
+      <div className="mt-auto pt-4 border-t border-slate-300 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs signature-block avoid-break">
         <div className="text-[10.5px] text-slate-600 max-w-sm">
           <p className="italic">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</p>
         </div>

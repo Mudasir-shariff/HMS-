@@ -11,18 +11,40 @@ import {
   type StructuredMedicationItem,
 } from './types';
 
+function inferLegacyCategory(row: any): DosageFormCategory {
+  if (DOSAGE_FORM_CATEGORIES.includes(row.dosage_form)) {
+    return row.dosage_form;
+  }
+  const name = String(row.drug_name || row.generic_name || '').toLowerCase();
+  if (row.item_type === 'other' || !row.item_type) {
+    if (/\b(inhaler|rotacap|mdi)\b/.test(name)) return 'inhaler';
+    if (/\b(sachet|ors)\b/.test(name)) return 'sachet';
+    if (/\b(nebul|respule)\b/.test(name)) return 'nebulisation';
+    if (/eye\s*drop/.test(name)) return 'eye_drops';
+    if (/ear\s*drop/.test(name)) return 'ear_drops';
+    if (/nasal\s*spray/.test(name)) return 'nasal_spray';
+    if (/nasal\s*drop/.test(name)) return 'nasal_drops';
+    if (/\bointment\b/.test(name)) return 'ointment';
+    if (/\bcream\b/.test(name)) return 'cream';
+    if (/\bgel\b/.test(name)) return 'gel';
+    if (/\bpowder\b/.test(name)) return 'powder';
+    if (/\bpatch\b/.test(name)) return 'patch';
+    if (/\bsuppository\b/.test(name)) return 'suppository';
+  }
+  if (DOSAGE_FORM_CATEGORIES.includes(row.item_type)) {
+    return row.item_type;
+  }
+  return 'other';
+}
+
 export function convertDbItemToStructured(row: any): StructuredMedicationItem {
-  const dosageForm = (
-    DOSAGE_FORM_CATEGORIES.includes(row.dosage_form)
-      ? row.dosage_form
-      : DOSAGE_FORM_CATEGORIES.includes(row.item_type)
-      ? row.item_type
-      : 'other'
-  ) as DosageFormCategory;
-
+  const dosageForm = inferLegacyCategory(row);
+  const cfg = getCategoryConfig(dosageForm);
   const isLegacy = !row.dosage_form && !row.frequency_type;
+  const rawFood = row.food_relation || (isLegacy ? row.dose_relation || '' : '');
+  const safeFoodRelation = cfg.supportsFoodTiming ? rawFood : 'not_applicable';
 
-  // Never fabricate missing route/dose/food for legacy items
+  // Never fabricate missing route/dose for legacy items
   return {
     id: row.id,
     sortOrder: Number(row.sort_order) || 0,
@@ -48,7 +70,7 @@ export function convertDbItemToStructured(row: any): StructuredMedicationItem {
     customFrequencyText: row.frequency_label || undefined,
     prnIndication: row.prn_indication || undefined,
     prnMaxDaily: row.prn_max_daily || undefined,
-    foodRelation: (row.food_relation || (isLegacy ? row.dose_relation || '' : '')) as any,
+    foodRelation: safeFoodRelation as any,
     foodCustomInstruction: row.food_custom_instruction || undefined,
     durationValue: row.duration_value ? Number(row.duration_value) : row.num_days ? Number(row.num_days) : undefined,
     durationUnit: (DURATION_UNITS.includes(row.duration_unit) ? row.duration_unit : 'days') as any,
@@ -218,9 +240,28 @@ export function formatStructuredMedicationRow(item: StructuredMedicationItem): F
   if (item.preparationInstructions?.trim()) routeBits.push(`Prep: ${item.preparationInstructions.trim()}`);
   if (item.specialInstructions?.trim()) routeBits.push(item.specialInstructions.trim());
 
+  const rawUnit = item.dispensingUnit || cfg.dispensingUnit;
+  const formatDispUnit = (qty: number, unit: string): string => {
+    if (qty === 1) {
+      if (unit === 'units') return 'unit';
+      if (unit === 'tablets') return 'tablet';
+      if (unit === 'capsules') return 'capsule';
+      if (unit === 'vials / ampoules') return 'vial / ampoule';
+      if (unit === 'respules') return 'respule';
+      if (unit === 'sachets') return 'sachet';
+      if (unit === 'patches') return 'patch';
+      if (unit === 'suppositories') return 'suppository';
+      return unit;
+    }
+    if (unit === 'bottle') return 'bottles';
+    if (unit === 'inhaler') return 'inhalers';
+    if (unit === 'tube') return 'tubes';
+    return unit;
+  };
+
   const dispQty =
     item.dispensingQuantity && item.dispensingQuantity > 0
-      ? `Dispense: ${item.dispensingQuantity} ${item.dispensingUnit || cfg.dispensingUnit}`
+      ? `Dispense: ${item.dispensingQuantity} ${formatDispUnit(item.dispensingQuantity, rawUnit)}`
       : null;
 
   return {

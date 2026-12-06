@@ -64,10 +64,10 @@ export function renderPrescriptionPrintHtml(
 
   const pageCss =
     paper === 'thermal'
-      ? '@page { size: 80mm auto; margin: 3mm; } body { max-width: 74mm; margin: 0 auto; font-size: 9pt; }'
+      ? '@page { size: 80mm auto; margin: 3mm; } body { max-width: 74mm; margin: 0 auto; font-size: 9pt; } .rx-shell { display: block; }'
       : paper === 'A5'
-      ? '@page { size: A5 portrait; margin: 6mm; } body { max-width: 136mm; margin: 0 auto; font-size: 9.5pt; }'
-      : '@page { size: A4 portrait; margin: 10mm; } body { max-width: 190mm; margin: 0 auto; font-size: 10pt; }';
+      ? '@page { size: A5 portrait; margin: 6mm; } body { max-width: 136mm; margin: 0 auto; font-size: 9.5pt; } .rx-shell { min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; }'
+      : '@page { size: A4 portrait; margin: 8mm; } body { max-width: 194mm; margin: 0 auto; font-size: 10pt; } .rx-shell { min-height: 277mm; display: flex; flex-direction: column; justify-content: space-between; }';
 
   const statusBadge =
     rx.status === 'cancelled'
@@ -124,7 +124,7 @@ export function renderPrescriptionPrintHtml(
     tr.med-row { page-break-inside: avoid; break-inside: avoid; }
     .med-name { font-weight: 700; color: #0f172a; }
     .med-meta { font-size: 10px; color: #64748b; margin-top: 2px; }
-    .footer { margin-top: 22px; padding-top: 10px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; page-break-inside: avoid; break-inside: avoid; }
+    .footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; page-break-inside: avoid; break-inside: avoid; }
     .sig-line { border-top: 1px solid #64748b; padding-top: 4px; min-width: 200px; text-align: right; }
     .badge { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; margin-left: 6px; }
     .badge-danger { background: #fee2e2; color: #991b1b; }
@@ -139,6 +139,8 @@ export function renderPrescriptionPrintHtml(
     <button onclick="window.print()" style="padding: 8px 14px; background: #0f5132; color: #fff; border: none; border-radius: 6px; font-weight: 600; cursor: pointer;">Print / Save PDF</button>
   </div>
 
+  <div class="rx-shell">
+  <div class="rx-body">
   <div class="header">
     <div>
       <h1 class="clinic-name">${esc(options.hospitalName || 'RADHAKRISHNA HOSPITAL')}</h1>
@@ -199,6 +201,7 @@ export function renderPrescriptionPrintHtml(
   ${rx.amendment_reason?.trim() ? `<div class="section"><div class="label">Amendment Reason</div><div>${esc(rx.amendment_reason)}</div></div>` : ''}
   ${rx.cancelled_reason?.trim() ? `<div class="section"><div class="label">Cancellation Reason</div><div>${esc(rx.cancelled_reason)}</div></div>` : ''}
 
+  </div>
   <div class="footer">
     <div class="muted">Please follow the doctor&apos;s instructions. Consult the hospital if symptoms worsen.</div>
     <div class="sig-line">
@@ -207,6 +210,7 @@ export function renderPrescriptionPrintHtml(
       <div><strong>${esc(docSnap.fullName || 'Dr. Pruthvesh R.')}</strong></div>
       <div class="muted">${esc(docSnap.qualification || '')}${docSnap.regNumber ? ` · ${esc(docSnap.regNumber)}` : ''}</div>
     </div>
+  </div>
   </div>
 </body>
 </html>`;
