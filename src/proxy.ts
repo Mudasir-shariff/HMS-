@@ -111,6 +111,20 @@ export async function proxy(request: NextRequest) {
         return response;
       }
 
+      if (pathname.startsWith('/api/prescriptions')) {
+        if (request.method !== 'GET' && role !== 'doctor') {
+          return NextResponse.json(
+            { error: 'Only authorised doctors can create, modify, or finalise prescriptions.' },
+            { status: 403 }
+          );
+        }
+        return response;
+      }
+
+      if (pathname.startsWith('/api/patients')) {
+        return response;
+      }
+
       if (pathname !== '/' && !canAccess(role, pathname)) {
         if (pathname.startsWith('/api/')) {
           return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -158,6 +172,20 @@ export async function proxy(request: NextRequest) {
         { status: 403 }
       );
     }
+    return NextResponse.next();
+  }
+
+  if (pathname.startsWith('/api/prescriptions')) {
+    if (request.method !== 'GET' && roleCookie !== 'doctor') {
+      return NextResponse.json(
+        { error: 'Only authorised doctors can create, modify, or finalise prescriptions.' },
+        { status: 403 }
+      );
+    }
+    return NextResponse.next();
+  }
+
+  if (pathname.startsWith('/api/patients')) {
     return NextResponse.next();
   }
 

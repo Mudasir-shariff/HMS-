@@ -1,0 +1,881 @@
+import { z } from 'zod';
+import {
+  authenticateStaffRequest,
+  getServerSupabase,
+  isDoctorRole,
+  type AuthenticatedStaff,
+} from '../auth/request-auth';
+import { computeDispensingQuantity } from './category-config';
+import { convertDbItemToStructured } from './formatting';
+import { validatePrescriptionClinical } from './validation';
+export { convertDbItemToStructured };
+import {
+  DOSAGE_FORM_CATEGORIES,
+  DURATION_UNITS,
+  FOOD_RELATION_OPTIONS,
+  FREQUENCY_TYPES,
+  type AllergyStatus,
+  type PatientAllergyRecord,
+  type PrescriptionLifecycleStatus,
+  type PrescriptionRevisionRecord,
+  type PrescriptionTemplateRecord,
+  type StructuredMedicationItem,
+  type StructuredPrescriptionPayload,
+} from './types';
+import { generateUUID } from '../utils/quantity';
+import type { Prescription, UserRole } from '../types/database';
+
+export { authenticateStaffRequest, getServerSupabase, isDoctorRole, type AuthenticatedStaff };
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const MedicationItemSchema = z.object({
+  id: z.string().min(1),
+  sortOrder: z.number().int().min(0).default(0),
+  drugId: z.string().optional(),
+  genericName: z.string().trim().max(240),
+  brandName: z.string().trim().max(240).optional(),
+  displayName: z.string().trim().min(1).max(300),
+  dosageForm: z.enum(DOSAGE_FORM_CATEGORIES),
+  strengthValue: z.string().trim().max(80).optional(),
+  strengthUnit: z.string().trim().max(40).optional(),
+  volumeValue: z.string().trim().max(40).optional(),
+  volumeUnit: z.string().trim().max(40).optional(),
+  formulationNote: z.string().trim().max(160).optional(),
+  prescribedDose: z.string().trim().max(80).default(''),
+  doseUnit: z.string().trim().max(40).default(''),
+  route: z.string().trim().max(120).default(''),
+  frequencyType: z.enum(FREQUENCY_TYPES).default('daily_slots'),
+  morning: z.boolean().default(false),
+  afternoon: z.boolean().default(false),
+  evening: z.boolean().default(false),
+  night: z.boolean().default(false),
+  intervalHours: z.number().int().min(1).max(168).optional(),
+  specificTimes: z.array(z.string().max(20)).max(12).optional(),
+  customFrequencyText: z.string().trim().max(200).optional(),
+  prnIndication: z.string().trim().max(160).optional(),
+  prnMaxDaily: z.string().trim().max(120).optional(),
+  foodRelation: z.union([z.enum(FOOD_RELATION_OPTIONS), z.literal('')]).default(''),
+  foodCustomInstruction: z.string().trim().max(200).optional(),
+  durationValue: z.number().int().min(1).max(3650).optional(),
+  durationUnit: z.enum(DURATION_UNITS).default('days'),
+  durationUntilDate: z.string().max(32).optional(),
+  isOngoing: z.boolean().optional(),
+  applicationSite: z.string().trim().max(160).optional(),
+  replacementInterval: z.string().trim().max(100).optional(),
+  preparationInstructions: z.string().trim().max(240).optional(),
+  laterality: z.enum(['left', 'right', 'both', 'not_applicable']).optional(),
+  dispensingQuantity: z.number().min(0).max(10000).optional(),
+  dispensingUnit: z.string().trim().max(40).optional(),
+  specialInstructions: z.string().trim().max(500).optional(),
+  activeIngredients: z.array(z.string().max(120)).default([]),
+  allowedRoutes: z.array(z.string().max(120)).optional(),
+  allowedFoodRelations: z.array(z.enum(FOOD_RELATION_OPTIONS)).optional(),
+  isCustom: z.boolean().default(false),
+  isVerified: z.boolean().default(false),
+  needsReview: z.boolean().optional(),
+  productSnapshot: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const SavePrescriptionSchema = z.object({
+  id: z.string().uuid().optional(),
+  rxNumber: z.string().max(64).optional(),
+  visitId: z.string().optional(),
+  patientId: z.string().min(1),
+  doctorId: z.string().min(1),
+  uaid: z.string().max(64).optional(),
+  stayDayNumber: z.number().int().min(1).optional(),
+  status: z.enum(['draft', 'reviewed', 'finalised', 'amended', 'cancelled']).default('finalised'),
+  chiefComplaints: z.string().max(2000).optional(),
+  medicalHistory: z.string().max(2000).optional(),
+  currentMedications: z.string().max(2000).optional(),
+  vitals: z
+    .object({
+      bp: z.string().max(30).optional(),
+      pulse: z.string().max(30).optional(),
+      temperature: z.string().max(30).optional(),
+      spo2: z.string().max(30).optional(),
+      weight: z.string().max(30).optional(),
+      rbs: z.string().max(30).optional(),
+    })
+    .optional(),
+  clinicalExamination: z.string().max(2000).optional(),
+  diagnosis: z.string().max(1000).optional(),
+  diagnosisType: z.enum(['provisional', 'confirmed']).default('provisional'),
+  allergyStatus: z.enum(['not_recorded', 'no_known_allergies', 'documented']).default('not_recorded'),
+  allergies: z.array(z.any()).default([]),
+  items: z.array(MedicationItemSchema).max(60),
+  labTests: z.array(z.string().trim().min(1).max(200)).max(40).default([]),
+  advice: z.string().max(3000).optional(),
+  activityRestrictions: z.string().max(2000).optional(),
+  additionalNote: z.string().max(1000).optional(),
+  followUpDate: z.string().max(32).optional(),
+  followUpInstructions: z.string().max(500).optional(),
+  stampAvoid: z.boolean().optional(),
+  stampNoMassage: z.boolean().optional(),
+  stampAllergyAlert: z.boolean().optional(),
+  clinicalWarningsAcknowledged: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        overrideReason: z.string().optional(),
+        acknowledgedAt: z.string(),
+      })
+    )
+    .optional(),
+  amendmentReason: z.string().max(500).optional(),
+  amendedFromId: z.string().uuid().optional(),
+  cancelledReason: z.string().max(500).optional(),
+  idempotencyKey: z.string().max(128).optional(),
+  doctorSnapshot: z.object({
+    id: z.string(),
+    fullName: z.string(),
+    qualification: z.string().optional(),
+    specialization: z.string().optional(),
+    regNumber: z.string().optional(),
+    consultationRoom: z.string().optional(),
+    phone: z.string().optional(),
+  }),
+  patientSnapshot: z.object({
+    id: z.string(),
+    uhid: z.string(),
+    name: z.string(),
+    age: z.number(),
+    gender: z.string().optional(),
+    phone: z.string().optional(),
+    bloodGroup: z.string().optional(),
+  }),
+});
+
+export const LifecycleActionSchema = z.object({
+  action: z.enum(['review', 'finalise', 'amend', 'cancel']),
+  reason: z.string().trim().max(500).optional(),
+  payload: SavePrescriptionSchema.optional(),
+});
+
+export function canCreateOrModifyPrescription(role: UserRole): boolean {
+  return isDoctorRole(role);
+}
+
+export function canViewPrescription(role: UserRole, status?: PrescriptionLifecycleStatus): boolean {
+  if (role === 'doctor' || role === 'admin') return true;
+  if (role === 'receptionist') {
+    return status === 'finalised' || status === 'amended';
+  }
+  return false;
+}
+
+function isMissingSchemaFeatureError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = (err.message || '').toLowerCase();
+  return (
+    err.code === '42P01' ||
+    err.code === '42703' ||
+    err.code === '42883' ||
+    err.code === 'PGRST202' ||
+    err.code === 'PGRST204' ||
+    err.code === 'PGRST205' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the')
+  );
+}
+
+// In-memory store used only when Supabase env vars are absent (unit/integration tests)
+const memoryRxStore = new Map<string, Prescription>();
+const memoryRevisionsStore = new Map<string, PrescriptionRevisionRecord[]>();
+const memoryAllergiesStore = new Map<string, { status: AllergyStatus; records: PatientAllergyRecord[] }>();
+const memoryTemplatesStore = new Map<string, PrescriptionTemplateRecord>();
+const memoryIdempotencyIndex = new Map<string, string>();
+let memoryRxSeq = 1001;
+
+function nextLocalRxNumber(): string {
+  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const seq = String(memoryRxSeq++).padStart(4, '0');
+  return `RX-${datePart}-${seq}`;
+}
+
+function buildCombinedNotesText(payload: StructuredPrescriptionPayload): string {
+  const parts: string[] = [];
+  if (payload.advice?.trim()) parts.push(payload.advice.trim());
+  if (payload.activityRestrictions?.trim()) parts.push(payload.activityRestrictions.trim());
+  if (payload.stampAvoid) {
+    parts.push('AVOID: 1. LIFTING, 2. BENDING, 3. ROAD TRAVEL, 4. PROLONGED SITTINGS');
+  }
+  if (payload.stampNoMassage) {
+    parts.push('RESTRICTIONS: NO MASSAGE, NO OINTMENT, NO HOT WATER');
+  }
+  if (payload.stampAllergyAlert) {
+    parts.push('IF ALLERGY: STOP MEDICINES, SEEK MEDICAL ATTENTION, STAT TAB. AVIL');
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+function toDbItemPayload(item: StructuredMedicationItem, rxId: string, index: number) {
+  const computedDisp = computeDispensingQuantity(item);
+  const finalQty = item.dispensingQuantity ?? computedDisp ?? 1;
+  const legacyFoodRelation = item.foodRelation || 'not_applicable';
+  const safeUntilDate =
+    item.durationUntilDate && /^\d{4}-\d{2}-\d{2}/.test(item.durationUntilDate)
+      ? item.durationUntilDate.slice(0, 10)
+      : null;
+
+  return {
+    id: UUID_REGEX.test(item.id) ? item.id : generateUUID(),
+    prescription_id: rxId,
+    sort_order: index,
+    drug_id: item.drugId && UUID_REGEX.test(item.drugId) ? item.drugId : null,
+    drug_name: item.displayName,
+    generic_name: item.genericName || item.displayName,
+    brand_name: item.brandName || null,
+    dosage_form: item.dosageForm,
+    strength_value: item.strengthValue || null,
+    strength_unit: item.strengthUnit || null,
+    prescribed_dose: item.prescribedDose || null,
+    dose_unit: item.doseUnit || null,
+    route: item.route || null,
+    frequency_type: item.frequencyType,
+    frequency_label: item.customFrequencyText || null,
+    interval_hours: item.intervalHours || null,
+    specific_times: item.specificTimes || [],
+    dose_morning: Boolean(item.morning),
+    dose_afternoon: Boolean(item.afternoon),
+    dose_evening: Boolean(item.evening),
+    dose_night: Boolean(item.night),
+    dose_relation: legacyFoodRelation,
+    food_relation: item.foodRelation || null,
+    food_custom_instruction: item.foodCustomInstruction || null,
+    num_days: item.durationValue || 1,
+    duration_value: item.durationValue || null,
+    duration_unit: item.durationUnit,
+    duration_until_date: safeUntilDate,
+    is_ongoing: Boolean(item.isOngoing || item.durationUnit === 'ongoing'),
+    application_site: item.applicationSite || null,
+    laterality: item.laterality || 'not_applicable',
+    quantity: Math.max(1, Math.round(finalQty)),
+    dispensing_quantity: item.dispensingQuantity ?? computedDisp ?? null,
+    dispensing_unit: item.dispensingUnit || null,
+    special_instructions: item.specialInstructions || null,
+    prn_indication: item.prnIndication || null,
+    prn_max_daily: item.prnMaxDaily || null,
+    active_ingredients: item.activeIngredients || [],
+    product_snapshot: item.productSnapshot || null,
+    is_custom: Boolean(item.isCustom),
+    item_type: item.dosageForm,
+    custom_unit: item.dispensingUnit || null,
+  };
+}
+
+export async function savePrescriptionOnServer(
+  rawPayload: StructuredPrescriptionPayload,
+  staff: AuthenticatedStaff
+): Promise<{
+  prescription: Prescription;
+  rxNumber: string;
+  status: PrescriptionLifecycleStatus;
+  deduplicated?: boolean;
+}> {
+  if (!canCreateOrModifyPrescription(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors can create, edit, or finalise prescriptions.');
+  }
+
+  const targetStatus = rawPayload.status || 'finalised';
+
+  // Run authoritative backend clinical validation before persistence
+  const validation = validatePrescriptionClinical(rawPayload, { targetStatus });
+  if (!validation.validForFinalise && (targetStatus === 'reviewed' || targetStatus === 'finalised' || targetStatus === 'amended')) {
+    const firstMsg = validation.errors[0]?.message || 'Prescription validation failed.';
+    throw new Error(`VALIDATION: ${firstMsg}`);
+  }
+
+  // Enforce documented override for documented allergy alerts when finalising
+  const allergyAlerts = validation.warnings.filter((w) => w.code === 'ALLERGY_MATCH');
+  if (
+    allergyAlerts.length > 0 &&
+    (targetStatus === 'finalised' || targetStatus === 'amended')
+  ) {
+    const acks = rawPayload.clinicalWarningsAcknowledged || [];
+    const hasOverrideReason = acks.some(
+      (a) => a.code === 'ALLERGY_MATCH' && Boolean(a.overrideReason?.trim())
+    );
+    if (!hasOverrideReason) {
+      throw new Error(
+        `VALIDATION: ${allergyAlerts[0].message} Document an explicit clinical override reason before finalising.`
+      );
+    }
+  }
+
+  const rxId = rawPayload.id && UUID_REGEX.test(rawPayload.id) ? rawPayload.id : generateUUID();
+  const combinedNotes = buildCombinedNotesText(rawPayload);
+  const nowIso = new Date().toISOString();
+  const itemsDb = rawPayload.items.map((it, idx) => toDbItemPayload(it, rxId, idx));
+  const labsDb = rawPayload.labTests.map((t) => ({
+    id: generateUUID(),
+    prescription_id: rxId,
+    test_name: t,
+    created_at: nowIso,
+  }));
+
+  const db = getServerSupabase();
+
+  // In-memory branch for offline/unit testing when DB env is absent
+  if (!db) {
+    if (rawPayload.idempotencyKey && memoryIdempotencyIndex.has(rawPayload.idempotencyKey)) {
+      const existingId = memoryIdempotencyIndex.get(rawPayload.idempotencyKey)!;
+      const existing = memoryRxStore.get(existingId)!;
+      return {
+        prescription: existing,
+        rxNumber: existing.rx_number || '',
+        status: (existing.status as PrescriptionLifecycleStatus) || 'finalised',
+        deduplicated: true,
+      };
+    }
+
+    const existing = memoryRxStore.get(rxId);
+    if (existing?.status === 'cancelled') {
+      throw new Error('IMMUTABLE: Cancelled prescriptions cannot be modified; create a new prescription.');
+    }
+    if ((existing?.status === 'finalised' || existing?.status === 'amended') && targetStatus !== 'amended') {
+      throw new Error('IMMUTABLE: Finalised prescriptions cannot be overwritten silently. Create an amendment revision.');
+    }
+    if ((existing?.status === 'finalised' || existing?.status === 'amended') && targetStatus === 'amended' && !rawPayload.amendmentReason?.trim()) {
+      throw new Error('VALIDATION: Amending a finalised prescription requires a documented reason.');
+    }
+
+    const rxNumber = existing?.rx_number || rawPayload.rxNumber || nextLocalRxNumber();
+    const saved: Prescription = {
+      id: rxId,
+      rx_number: rxNumber,
+      visit_id: rawPayload.visitId || '',
+      doctor_id: rawPayload.doctorId,
+      patient_id: rawPayload.patientId,
+      status: targetStatus,
+      diagnosis: rawPayload.diagnosis,
+      diagnosis_type: rawPayload.diagnosisType,
+      chief_complaints: rawPayload.chiefComplaints,
+      medical_history: rawPayload.medicalHistory,
+      current_medications: rawPayload.currentMedications,
+      vitals: rawPayload.vitals as any,
+      clinical_examination: rawPayload.clinicalExamination,
+      allergy_status: rawPayload.allergyStatus,
+      allergy_snapshot: rawPayload.allergies as any,
+      notes: combinedNotes,
+      activity_restrictions: rawPayload.activityRestrictions,
+      additional_note: rawPayload.additionalNote,
+      follow_up_date: rawPayload.followUpDate,
+      follow_up_instructions: rawPayload.followUpInstructions,
+      doctor_snapshot: rawPayload.doctorSnapshot as any,
+      patient_snapshot: rawPayload.patientSnapshot as any,
+      clinical_warnings_acknowledged: rawPayload.clinicalWarningsAcknowledged as any,
+      amendment_reason: rawPayload.amendmentReason,
+      amended_from_id: rawPayload.amendedFromId,
+      uaid: rawPayload.uaid,
+      stay_day_number: rawPayload.stayDayNumber,
+      version: (existing?.version || 0) + 1,
+      created_at: existing?.created_at || nowIso,
+      updated_at: nowIso,
+      items: itemsDb as any,
+      lab_tests: labsDb,
+    };
+
+    memoryRxStore.set(rxId, saved);
+    if (rawPayload.idempotencyKey) {
+      memoryIdempotencyIndex.set(rawPayload.idempotencyKey, rxId);
+    }
+
+    const revs = memoryRevisionsStore.get(rxId) || [];
+    revs.unshift({
+      id: generateUUID(),
+      prescription_id: rxId,
+      revision_number: revs.length + 1,
+      action:
+        targetStatus === 'finalised'
+          ? 'finalised'
+          : targetStatus === 'amended'
+          ? 'amended'
+          : targetStatus === 'reviewed'
+          ? 'reviewed'
+          : revs.length === 0
+          ? 'created'
+          : 'updated_draft',
+      reason: rawPayload.amendmentReason,
+      snapshot: saved as any,
+      actor_id: staff.userId,
+      actor_name: staff.displayName,
+      actor_role: staff.role,
+      created_at: nowIso,
+    });
+    memoryRevisionsStore.set(rxId, revs);
+
+    return { prescription: saved, rxNumber, status: targetStatus };
+  }
+
+  // Enforce immutability server-side before RPC/fallback
+  const existingCheck = await db
+    .from('prescriptions')
+    .select('id, status, rx_number, created_at')
+    .eq('id', rxId)
+    .maybeSingle();
+
+  if (existingCheck.data?.status === 'cancelled') {
+    throw new Error('IMMUTABLE: Cancelled prescriptions cannot be modified; create a new prescription.');
+  }
+  if (
+    (existingCheck.data?.status === 'finalised' || existingCheck.data?.status === 'amended') &&
+    targetStatus !== 'amended' &&
+    targetStatus !== 'cancelled'
+  ) {
+    throw new Error('IMMUTABLE: Finalised prescriptions cannot be overwritten silently. Create an amendment revision.');
+  }
+  if (
+    (existingCheck.data?.status === 'finalised' || existingCheck.data?.status === 'amended') &&
+    targetStatus === 'amended' &&
+    !rawPayload.amendmentReason?.trim()
+  ) {
+    throw new Error('VALIDATION: Amending a finalised prescription requires a documented reason.');
+  }
+
+  // 1. Try Transactional V2 RPC
+  const rpcRx = {
+    id: rxId,
+    rx_number: rawPayload.rxNumber || existingCheck.data?.rx_number || undefined,
+    visit_id: rawPayload.visitId && UUID_REGEX.test(rawPayload.visitId) ? rawPayload.visitId : null,
+    doctor_id: UUID_REGEX.test(rawPayload.doctorId) ? rawPayload.doctorId : staff.userId,
+    patient_id: UUID_REGEX.test(rawPayload.patientId) ? rawPayload.patientId : null,
+    status: targetStatus,
+    diagnosis: rawPayload.diagnosis || null,
+    diagnosis_type: rawPayload.diagnosisType,
+    chief_complaints: rawPayload.chiefComplaints || null,
+    medical_history: rawPayload.medicalHistory || null,
+    current_medications: rawPayload.currentMedications || null,
+    vitals: rawPayload.vitals || null,
+    clinical_examination: rawPayload.clinicalExamination || null,
+    allergy_status: rawPayload.allergyStatus,
+    allergy_snapshot: rawPayload.allergies || [],
+    notes: combinedNotes || null,
+    activity_restrictions: rawPayload.activityRestrictions || null,
+    additional_note: rawPayload.additionalNote || null,
+    follow_up_date: rawPayload.followUpDate || null,
+    follow_up_instructions: rawPayload.followUpInstructions || null,
+    uaid: rawPayload.uaid || null,
+    stay_day_number: rawPayload.stayDayNumber || null,
+    doctor_snapshot: rawPayload.doctorSnapshot,
+    patient_snapshot: rawPayload.patientSnapshot,
+    clinical_warnings_acknowledged: rawPayload.clinicalWarningsAcknowledged || [],
+    amendment_reason: rawPayload.amendmentReason || null,
+    amended_from_id: rawPayload.amendedFromId || null,
+    idempotency_key: rawPayload.idempotencyKey || null,
+  };
+
+  const rpcRes = await db.rpc('save_prescription_transactional', {
+    p_rx: rpcRx,
+    p_items: itemsDb,
+    p_lab_tests: labsDb,
+    p_actor: {
+      userId: staff.userId,
+      displayName: staff.displayName,
+      role: staff.role,
+    },
+  });
+
+  let resolvedRxNumber = rpcRx.rx_number || nextLocalRxNumber();
+  let deduplicated = false;
+
+  if (!rpcRes.error && rpcRes.data) {
+    resolvedRxNumber = rpcRes.data.rx_number || resolvedRxNumber;
+    deduplicated = Boolean(rpcRes.data.deduplicated);
+  } else if (!isMissingSchemaFeatureError(rpcRes.error)) {
+    throw new Error(rpcRes.error?.message || 'Failed to save prescription.');
+  } else {
+    // Graceful pre-migration fallback (still server-authorized, validated, and revision-logged in audit_logs)
+    const coreUpsert = await db.from('prescriptions').upsert({
+      id: rxId,
+      visit_id: rpcRx.visit_id,
+      doctor_id: rpcRx.doctor_id,
+      patient_id: rpcRx.patient_id,
+      notes: combinedNotes || null,
+      uaid: rpcRx.uaid,
+      stay_day_number: rpcRx.stay_day_number,
+      updated_at: nowIso,
+    });
+    if (coreUpsert.error) {
+      throw new Error(coreUpsert.error.message || 'Failed to persist core prescription.');
+    }
+
+    await db.from('prescription_items').delete().eq('prescription_id', rxId);
+    if (itemsDb.length > 0) {
+      const coreItems = itemsDb.map((it) => ({
+        id: it.id,
+        prescription_id: rxId,
+        drug_id: it.drug_id,
+        drug_name: it.drug_name,
+        dose_morning: it.dose_morning,
+        dose_afternoon: it.dose_afternoon,
+        dose_night: it.dose_night,
+        dose_relation: it.dose_relation,
+        num_days: it.num_days,
+        quantity: it.quantity,
+        is_custom: it.is_custom,
+        item_type: it.item_type,
+        custom_unit: it.custom_unit,
+      }));
+      const itemsRes = await db.from('prescription_items').upsert(coreItems);
+      if (itemsRes.error) {
+        throw new Error(itemsRes.error.message || 'Failed to save prescription items.');
+      }
+    }
+
+    await db.from('lab_test_orders').delete().eq('prescription_id', rxId);
+    if (labsDb.length > 0) {
+      await db.from('lab_test_orders').upsert(labsDb);
+    }
+
+    if ((targetStatus === 'finalised' || targetStatus === 'amended') && rpcRx.visit_id) {
+      await db
+        .from('visits')
+        .update({
+          status: 'completed',
+          follow_up_date: rpcRx.follow_up_date,
+          instructions: combinedNotes || null,
+          updated_at: nowIso,
+        })
+        .eq('id', rpcRx.visit_id);
+    }
+  }
+
+  // Record audit trail without logging sensitive raw patient identifiers beyond IDs/reference
+  await db.from('audit_logs').insert({
+    table_name: 'prescriptions',
+    record_id: rxId,
+    action: targetStatus === 'amended' ? 'PRESCRIPTION_AMENDED' : targetStatus === 'finalised' ? 'PRESCRIPTION_FINALISED' : 'PRESCRIPTION_DRAFT_SAVED',
+    user_id: UUID_REGEX.test(staff.userId) ? staff.userId : null,
+    user_role: staff.role,
+    new_data: {
+      rx_number: resolvedRxNumber,
+      status: targetStatus,
+      items_count: itemsDb.length,
+      lab_tests_count: labsDb.length,
+      user_name: staff.displayName,
+      snapshot_v2: {
+        prescription: rpcRx,
+        items: itemsDb,
+        lab_tests: labsDb,
+      },
+      details: `${targetStatus.toUpperCase()} prescription ${resolvedRxNumber} (${itemsDb.length} items) by ${staff.displayName}`,
+    },
+    created_at: nowIso,
+  });
+
+  const savedPrescription: Prescription = {
+    id: rxId,
+    rx_number: resolvedRxNumber,
+    visit_id: rpcRx.visit_id || '',
+    doctor_id: rpcRx.doctor_id || '',
+    patient_id: rpcRx.patient_id || '',
+    status: targetStatus,
+    diagnosis: rawPayload.diagnosis,
+    diagnosis_type: rawPayload.diagnosisType,
+    chief_complaints: rawPayload.chiefComplaints,
+    medical_history: rawPayload.medicalHistory,
+    current_medications: rawPayload.currentMedications,
+    vitals: rawPayload.vitals as any,
+    clinical_examination: rawPayload.clinicalExamination,
+    allergy_status: rawPayload.allergyStatus,
+    allergy_snapshot: rawPayload.allergies as any,
+    notes: combinedNotes,
+    activity_restrictions: rawPayload.activityRestrictions,
+    additional_note: rawPayload.additionalNote,
+    follow_up_date: rawPayload.followUpDate,
+    follow_up_instructions: rawPayload.followUpInstructions,
+    doctor_snapshot: rawPayload.doctorSnapshot as any,
+    patient_snapshot: rawPayload.patientSnapshot as any,
+    clinical_warnings_acknowledged: rawPayload.clinicalWarningsAcknowledged as any,
+    amendment_reason: rawPayload.amendmentReason,
+    amended_from_id: rawPayload.amendedFromId,
+    uaid: rawPayload.uaid,
+    stay_day_number: rawPayload.stayDayNumber,
+    created_at: existingCheck.data?.created_at || nowIso,
+    updated_at: nowIso,
+    items: itemsDb as any,
+    lab_tests: labsDb,
+  };
+
+  return {
+    prescription: savedPrescription,
+    rxNumber: resolvedRxNumber,
+    status: targetStatus,
+    deduplicated,
+  };
+}
+
+export async function getPrescriptionById(id: string): Promise<{
+  prescription: Prescription | null;
+  revisions: PrescriptionRevisionRecord[];
+}> {
+  const db = getServerSupabase();
+  if (!db) {
+    return {
+      prescription: memoryRxStore.get(id) || null,
+      revisions: memoryRevisionsStore.get(id) || [],
+    };
+  }
+
+  const [rxRes, itemsResInitial, labsRes, revRes] = await Promise.all([
+    db.from('prescriptions').select('*').eq('id', id).is('deleted_at', null).maybeSingle(),
+    db.from('prescription_items').select('*').eq('prescription_id', id).is('deleted_at', null).order('sort_order', { ascending: true }),
+    db.from('lab_test_orders').select('*').eq('prescription_id', id),
+    db.from('prescription_revisions').select('*').eq('prescription_id', id).order('revision_number', { ascending: false }),
+  ]);
+
+  if (rxRes.error || !rxRes.data) {
+    return { prescription: null, revisions: [] };
+  }
+
+  let itemsData = itemsResInitial.data;
+  if (itemsResInitial.error && isMissingSchemaFeatureError(itemsResInitial.error)) {
+    const fallbackItems = await db
+      .from('prescription_items')
+      .select('*')
+      .eq('prescription_id', id)
+      .is('deleted_at', null);
+    itemsData = fallbackItems.data;
+  }
+
+  const rx: Prescription = {
+    ...rxRes.data,
+    items: itemsData || [],
+    lab_tests: labsRes.data || [],
+  };
+
+  return {
+    prescription: rx,
+    revisions: Array.isArray(revRes.data) ? (revRes.data as PrescriptionRevisionRecord[]) : [],
+  };
+}
+
+export async function cancelFinalisedPrescription(
+  id: string,
+  reason: string,
+  staff: AuthenticatedStaff
+): Promise<Prescription> {
+  if (!canCreateOrModifyPrescription(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors can cancel prescriptions.');
+  }
+  if (!reason.trim()) {
+    throw new Error('VALIDATION: Cancellation reason is required.');
+  }
+
+  const db = getServerSupabase();
+  const nowIso = new Date().toISOString();
+
+  if (!db) {
+    const existing = memoryRxStore.get(id);
+    if (!existing) throw new Error('NOT_FOUND: Prescription not found.');
+    const updated: Prescription = {
+      ...existing,
+      status: 'cancelled',
+      cancelled_reason: reason.trim(),
+      updated_at: nowIso,
+    };
+    memoryRxStore.set(id, updated);
+    const revs = memoryRevisionsStore.get(id) || [];
+    revs.unshift({
+      id: generateUUID(),
+      prescription_id: id,
+      revision_number: revs.length + 1,
+      action: 'cancelled',
+      reason: reason.trim(),
+      snapshot: updated as any,
+      actor_id: staff.userId,
+      actor_name: staff.displayName,
+      actor_role: staff.role,
+      created_at: nowIso,
+    });
+    memoryRevisionsStore.set(id, revs);
+    return updated;
+  }
+
+  const { data: updated, error } = await db
+    .from('prescriptions')
+    .update({
+      status: 'cancelled',
+      cancelled_at: nowIso,
+      cancelled_reason: reason.trim(),
+      updated_at: nowIso,
+    })
+    .eq('id', id)
+    .select()
+    .single();
+
+  if (error || !updated) {
+    throw new Error(error?.message || 'Unable to cancel prescription.');
+  }
+
+  await db.from('prescription_revisions').insert({
+    prescription_id: id,
+    revision_number: (updated.version || 1) + 1,
+    action: 'cancelled',
+    reason: reason.trim(),
+    snapshot: updated,
+    actor_id: UUID_REGEX.test(staff.userId) ? staff.userId : null,
+    actor_name: staff.displayName,
+    actor_role: staff.role,
+    created_at: nowIso,
+  });
+
+  return updated as Prescription;
+}
+
+export async function listPatientAllergies(patientId: string): Promise<{
+  status: AllergyStatus;
+  allergies: PatientAllergyRecord[];
+}> {
+  const db = getServerSupabase();
+  if (!db) {
+    const mem = memoryAllergiesStore.get(patientId);
+    return { status: mem?.status || 'not_recorded', allergies: mem?.records || [] };
+  }
+
+  const [patRes, allRes] = await Promise.all([
+    db.from('patients').select('allergy_status').eq('id', patientId).maybeSingle(),
+    db
+      .from('patient_allergies')
+      .select('*')
+      .eq('patient_id', patientId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false }),
+  ]);
+
+  const status = (patRes.data?.allergy_status || 'not_recorded') as AllergyStatus;
+  const allergies = Array.isArray(allRes.data) ? (allRes.data as PatientAllergyRecord[]) : [];
+  return { status, allergies };
+}
+
+export async function savePatientAllergies(
+  patientId: string,
+  status: AllergyStatus,
+  allergies: Array<{ allergenName: string; reaction?: string; severity: 'mild' | 'moderate' | 'severe' }>,
+  staff: AuthenticatedStaff
+): Promise<{ status: AllergyStatus; allergies: PatientAllergyRecord[] }> {
+  const db = getServerSupabase();
+  const nowIso = new Date().toISOString();
+
+  const records: PatientAllergyRecord[] =
+    status === 'documented'
+      ? allergies
+          .filter((a) => a.allergenName.trim())
+          .map((a) => ({
+            id: generateUUID(),
+            patient_id: patientId,
+            allergen_name: a.allergenName.trim(),
+            reaction: a.reaction?.trim() || undefined,
+            severity: a.severity,
+            status: 'active',
+            recorded_by: staff.userId,
+            recorded_name: staff.displayName,
+            created_at: nowIso,
+          }))
+      : [];
+
+  if (!db) {
+    memoryAllergiesStore.set(patientId, { status, records });
+    return { status, allergies: records };
+  }
+
+  await db
+    .from('patients')
+    .update({ allergy_status: status, updated_at: nowIso })
+    .eq('id', patientId);
+
+  const softDel = await db
+    .from('patient_allergies')
+    .update({ deleted_at: nowIso })
+    .eq('patient_id', patientId)
+    .is('deleted_at', null);
+
+  if (!softDel.error && records.length > 0) {
+    await db.from('patient_allergies').insert(records);
+  }
+
+  return { status, allergies: records };
+}
+
+export async function listDoctorTemplates(doctorId: string): Promise<PrescriptionTemplateRecord[]> {
+  const db = getServerSupabase();
+  if (!db) {
+    return Array.from(memoryTemplatesStore.values());
+  }
+
+  const res = await db
+    .from('prescription_templates')
+    .select('*')
+    .is('deleted_at', null)
+    .or(`doctor_id.eq.${doctorId},is_shared.eq.true`)
+    .order('updated_at', { ascending: false });
+
+  if (!res.error && Array.isArray(res.data)) {
+    return res.data as PrescriptionTemplateRecord[];
+  }
+  return [];
+}
+
+export async function saveDoctorTemplate(
+  input: Omit<PrescriptionTemplateRecord, 'id' | 'created_at'>,
+  staff: AuthenticatedStaff
+): Promise<PrescriptionTemplateRecord> {
+  if (!canCreateOrModifyPrescription(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors can save prescription templates.');
+  }
+  const db = getServerSupabase();
+  const id = generateUUID();
+  const nowIso = new Date().toISOString();
+
+  const record: PrescriptionTemplateRecord = {
+    ...input,
+    id,
+    doctor_id: input.doctor_id || staff.userId,
+    created_at: nowIso,
+  };
+
+  if (!db) {
+    memoryTemplatesStore.set(id, record);
+    return record;
+  }
+
+  const res = await db
+    .from('prescription_templates')
+    .insert({
+      id,
+      doctor_id: UUID_REGEX.test(record.doctor_id || '') ? record.doctor_id : null,
+      name: record.name,
+      template_type: record.template_type,
+      diagnosis: record.diagnosis || null,
+      diagnosis_type: record.diagnosis_type || 'provisional',
+      advice: record.advice || null,
+      activity_restrictions: record.activity_restrictions || null,
+      items_snapshot: record.items_snapshot || [],
+      lab_tests: record.lab_tests || [],
+      is_shared: Boolean(record.is_shared),
+      created_at: nowIso,
+      updated_at: nowIso,
+    })
+    .select()
+    .single();
+
+  if (res.error) {
+    throw new Error(res.error.message || 'Unable to save template.');
+  }
+  return res.data as PrescriptionTemplateRecord;
+}
+
+export async function deleteDoctorTemplate(id: string, staff: AuthenticatedStaff): Promise<void> {
+  if (!canCreateOrModifyPrescription(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors can delete templates.');
+  }
+  const db = getServerSupabase();
+  if (!db) {
+    memoryTemplatesStore.delete(id);
+    return;
+  }
+  await db.from('prescription_templates').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+}

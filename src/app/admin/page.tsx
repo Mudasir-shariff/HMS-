@@ -54,6 +54,7 @@ import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
 import { getYearMonth, formatMonthName, isOlderThanDays } from '@/lib/utils/date';
 import { isValidEmail, isValidIndianPhone, cleanIndianPhone, formatPhoneDisplay, PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
+import { convertDbItemToStructured, formatStructuredMedicationRow } from '@/lib/prescriptions/formatting';
 import type { Patient, Visit, Prescription, UserRole } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
@@ -1203,11 +1204,14 @@ export default function AdminPage() {
                       <div className="bg-white rounded-[var(--r-control)] p-2.5 text-xs border border-[var(--line-soft)] mb-2">
                         <p className="font-semibold text-[var(--text-muted)] mb-1">Prescribed Medicines:</p>
                         <ul className="list-disc list-inside space-y-0.5">
-                          {rx.items.map((i) => (
-                            <li key={i.id}>
-                              <strong>{i.drug_name}</strong> — {i.num_days} days (Qty: {i.quantity})
-                            </li>
-                          ))}
+                          {rx.items.map((i) => {
+                            const formatted = formatStructuredMedicationRow(convertDbItemToStructured(i));
+                            return (
+                              <li key={i.id}>
+                                <strong>{formatted.medicineAndStrength}</strong> — {formatted.prescribedDose} · {formatted.frequencyAndTiming} · {formatted.routeAndInstructions} · {formatted.duration}
+                              </li>
+                            );
+                          })}
                         </ul>
                       </div>
                     )}

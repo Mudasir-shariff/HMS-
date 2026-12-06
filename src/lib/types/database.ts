@@ -83,6 +83,7 @@ export interface Patient {
   gender?: PatientGender;
   phone: string;
   blood_group?: string;
+  allergy_status?: 'not_recorded' | 'no_known_allergies' | 'documented';
   has_bp: boolean;
   has_sugar: boolean;
   other_conditions?: string;
@@ -112,13 +113,38 @@ export interface Visit {
 
 export interface Prescription {
   id: string;
+  rx_number?: string;
   visit_id: string;
   doctor_id: string;
   patient_id: string;
+  status?: 'draft' | 'reviewed' | 'finalised' | 'amended' | 'cancelled';
+  diagnosis?: string;
+  diagnosis_type?: 'provisional' | 'confirmed';
+  chief_complaints?: string;
+  medical_history?: string;
+  current_medications?: string;
+  vitals?: Record<string, string | undefined>;
+  clinical_examination?: string;
+  allergy_status?: 'not_recorded' | 'no_known_allergies' | 'documented';
+  allergy_snapshot?: Array<Record<string, unknown>>;
   notes?: string;
+  activity_restrictions?: string;
+  additional_note?: string;
+  follow_up_date?: string;
+  follow_up_instructions?: string;
+  doctor_snapshot?: Record<string, unknown>;
+  patient_snapshot?: Record<string, unknown>;
+  clinical_warnings_acknowledged?: Array<Record<string, unknown>>;
+  amendment_reason?: string;
+  amended_from_id?: string;
+  cancelled_reason?: string;
+  finalised_at?: string;
+  reviewed_at?: string;
   uaid?: string;            // IP Unique Admission ID if IP prescription
   stay_day_number?: number; // IP Stay Day e.g. Day 2
+  version?: number;
   created_at: string;
+  updated_at?: string;
   // joined
   items?: PrescriptionItem[];
   lab_tests?: LabTestOrder[];
@@ -128,14 +154,44 @@ export interface Prescription {
 export interface PrescriptionItem {
   id: string;
   prescription_id: string;
+  sort_order?: number;
   drug_id?: string;
   drug_name: string;
+  generic_name?: string;
+  brand_name?: string;
+  dosage_form?: string;
+  strength_value?: string;
+  strength_unit?: string;
+  prescribed_dose?: string;
+  dose_unit?: string;
+  route?: string;
+  frequency_type?: string;
+  frequency_code?: string;
+  frequency_label?: string;
+  interval_hours?: number;
+  specific_times?: string[];
   dose_morning: boolean;
   dose_afternoon: boolean;
+  dose_evening?: boolean;
   dose_night: boolean;
   dose_relation: DoseRelation;
+  food_relation?: string;
+  food_custom_instruction?: string;
   num_days: number;
+  duration_value?: number;
+  duration_unit?: string;
+  duration_until_date?: string;
+  is_ongoing?: boolean;
+  application_site?: string;
+  laterality?: string;
   quantity?: number;
+  dispensing_quantity?: number;
+  dispensing_unit?: string;
+  special_instructions?: string;
+  prn_indication?: string;
+  prn_max_daily?: string;
+  active_ingredients?: string[];
+  product_snapshot?: Record<string, unknown>;
   is_custom?: boolean;
   item_type?: string;
   custom_unit?: string;

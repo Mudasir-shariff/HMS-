@@ -253,31 +253,26 @@ export async function fetchPrescriptions(visitId?: string): Promise<Prescription
     const allLabs = labsSettled?.data || [];
 
     return rxSettled.data.map((r: any) => ({
-      id: r.id,
-      visit_id: r.visit_id,
-      doctor_id: r.doctor_id,
-      patient_id: r.patient_id,
+      ...r,
       notes: r.notes || undefined,
       uaid: r.uaid || undefined,
       stay_day_number: r.stay_day_number || undefined,
-      created_at: r.created_at,
       items: allItems
         .filter((it: any) => it.prescription_id === r.id)
+        .sort((a: any, b: any) => (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0))
         .map((it: any) => ({
-          id: it.id,
-          prescription_id: it.prescription_id,
+          ...it,
           drug_id: it.drug_id || '',
-          drug_name: it.drug_name,
           dose_morning: Boolean(it.dose_morning),
           dose_afternoon: Boolean(it.dose_afternoon),
+          dose_evening: Boolean(it.dose_evening),
           dose_night: Boolean(it.dose_night),
-          dose_relation: it.dose_relation,
           num_days: Number(it.num_days) || 1,
           quantity: it.quantity ? Number(it.quantity) : undefined,
+          dispensing_quantity: it.dispensing_quantity ? Number(it.dispensing_quantity) : undefined,
           is_custom: Boolean(it.is_custom),
           item_type: it.item_type || undefined,
           custom_unit: it.custom_unit || undefined,
-          created_at: it.created_at,
         })),
       lab_tests: allLabs
         .filter((lt: any) => lt.prescription_id === r.id)

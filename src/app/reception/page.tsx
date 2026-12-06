@@ -142,7 +142,7 @@ export default function ReceptionPage() {
             status: rec.status,
             sentAt: rec.sentAt || null,
             notes: rec.notes ?? null,
-          }).catch(() => {});
+          }).catch(() => { });
         }
         localStorage.setItem('hms_follow_up_reminders_migrated', '1');
         localStorage.removeItem('hms_follow_up_reminders');
@@ -490,10 +490,10 @@ export default function ReceptionPage() {
       queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
         old
           ? old.map((v) =>
-              v.id === visitId
-                ? { ...v, follow_up_date: newFollowUpDate, updated_at: new Date().toISOString() }
-                : v
-            )
+            v.id === visitId
+              ? { ...v, follow_up_date: newFollowUpDate, updated_at: new Date().toISOString() }
+              : v
+          )
           : []
       );
       broadcastChange('visit_updated', {
@@ -718,7 +718,14 @@ export default function ReceptionPage() {
                 >
                   Schedule Follow-up
                 </Button>
-                <Link href="/reception/register">
+                <Link
+                  href="/reception/register"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new Event('hms:reset-registration'));
+                    }
+                  }}
+                >
                   <Button variant="primary" size="sm" icon={<Plus size={14} />}>Register patient</Button>
                 </Link>
               </>
@@ -749,7 +756,14 @@ export default function ReceptionPage() {
                     IP Admissions
                   </Button>
                 </Link>
-                <Link href="/reception/register">
+                <Link
+                  href="/reception/register"
+                  onClick={() => {
+                    if (typeof window !== 'undefined') {
+                      window.dispatchEvent(new Event('hms:reset-registration'));
+                    }
+                  }}
+                >
                   <Button variant="primary" size="sm" icon={<Plus size={14} />}>Register patient</Button>
                 </Link>
               </>
@@ -1164,7 +1178,14 @@ export default function ReceptionPage() {
                 title="No patients in the queue"
                 description="No OPD tokens have been issued yet today. Register the first patient above to begin."
                 action={
-                  <Link href="/reception/register">
+                  <Link
+                    href="/reception/register"
+                    onClick={() => {
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new Event('hms:reset-registration'));
+                      }
+                    }}
+                  >
                     <Button size="sm" variant="secondary" icon={<Plus size={14} />}>
                       New Registration
                     </Button>
@@ -1285,22 +1306,12 @@ export default function ReceptionPage() {
                               <button
                                 type="button"
                                 onClick={() => handleMoveToCabin(item.id, item.token_number)}
-                                className="text-xs font-semibold px-2.5 py-2 sm:py-1.5 min-h-[44px] sm:min-h-[36px] bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-[var(--r-control)] border border-blue-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
+                                className="col-span-2 sm:col-span-1 text-xs font-semibold px-2.5 py-2 sm:py-1.5 min-h-[44px] sm:min-h-[36px] bg-blue-50 text-blue-700 hover:bg-blue-100 rounded-[var(--r-control)] border border-blue-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
                                 title="Call patient into doctor consultation room"
                               >
                                 <Stethoscope size={14} />
                                 Call into Cabin
                               </button>
-                              <Link
-                                href={`/doctor/prescribe?visitId=${item.id}&patientId=${item.patient_id}&token=${item.token_number}&name=${encodeURIComponent(
-                                  item.patientName
-                                )}`}
-                                className="w-full sm:w-auto"
-                              >
-                                <Button size="sm" variant="secondary" className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]" icon={<ChevronRight size={14} />} iconPosition="right">
-                                  Prescribe
-                                </Button>
-                              </Link>
                             </>
                           )}
 
@@ -1309,22 +1320,12 @@ export default function ReceptionPage() {
                               <button
                                 type="button"
                                 onClick={() => handleCompleteConsultation(item.id, item.token_number)}
-                                className="text-xs font-semibold px-3 py-2 sm:py-1.5 min-h-[44px] sm:min-h-[36px] bg-[var(--green-900)] text-white hover:bg-[var(--green-800)] rounded-[var(--r-control)] shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
+                                className="col-span-2 sm:col-span-1 text-xs font-semibold px-3 py-2 sm:py-1.5 min-h-[44px] sm:min-h-[36px] bg-[var(--green-900)] text-white hover:bg-[var(--green-800)] rounded-[var(--r-control)] shadow-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
                                 title="Mark consultation as completed"
                               >
                                 <Check size={14} />
                                 Mark Done
                               </button>
-                              <Link
-                                href={`/doctor/prescribe?visitId=${item.id}&patientId=${item.patient_id}&token=${item.token_number}&name=${encodeURIComponent(
-                                  item.patientName
-                                )}`}
-                                className="w-full sm:w-auto"
-                              >
-                                <Button size="sm" variant="secondary" className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]" icon={<ChevronRight size={14} />} iconPosition="right">
-                                  Write Rx
-                                </Button>
-                              </Link>
                             </>
                           )}
 
@@ -1578,8 +1579,8 @@ export default function ReceptionPage() {
                   allFollowUps.length === 0
                     ? 'When a doctor sets a follow-up date on a prescription, it appears here automatically across all reception desks.'
                     : timeframeFilter === 'tomorrow'
-                    ? 'No patient follow-ups scheduled for tomorrow. Switch to "All" or book a follow-up.'
-                    : 'Try clearing search or filter criteria.'
+                      ? 'No patient follow-ups scheduled for tomorrow. Switch to "All" or book a follow-up.'
+                      : 'Try clearing search or filter criteria.'
                 }
                 action={
                   <div className="flex items-center gap-2 flex-wrap justify-center">
@@ -1613,11 +1614,11 @@ export default function ReceptionPage() {
                   const displayTiming = formatFollowUpDisplay(item.followUpDate);
                   const lastSyncStamp = rem?.updated_at
                     ? new Date(rem.updated_at).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
+                      day: '2-digit',
+                      month: 'short',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
                     : null;
 
                   return (
@@ -1688,10 +1689,10 @@ export default function ReceptionPage() {
                               item.category === 'tomorrow'
                                 ? 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
                                 : item.category === 'today'
-                                ? 'bg-blue-100 text-blue-900 border-blue-200'
-                                : item.category === 'overdue'
-                                ? 'bg-rose-100 text-rose-900 border-rose-200'
-                                : 'bg-gray-100 text-gray-800 border-gray-200'
+                                  ? 'bg-blue-100 text-blue-900 border-blue-200'
+                                  : item.category === 'overdue'
+                                    ? 'bg-rose-100 text-rose-900 border-rose-200'
+                                    : 'bg-gray-100 text-gray-800 border-gray-200'
                             )}
                           >
                             {displayTiming}

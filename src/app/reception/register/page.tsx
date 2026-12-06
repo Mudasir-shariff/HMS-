@@ -96,10 +96,49 @@ export default function RegisterPatientPage() {
   const genderFirstBtnRef = useRef<HTMLButtonElement>(null);
   const doctorSelectRef = useRef<HTMLSelectElement>(null);
   const lookupSeqRef = useRef(0);
+  const doctorsRef = useRef(doctors);
+  useEffect(() => {
+    doctorsRef.current = doctors;
+  }, [doctors]);
   const patientsRef = useRef<Patient[]>(patients);
   useEffect(() => {
     patientsRef.current = patients;
   }, [patients]);
+
+  const resetRegistrationForm = useCallback(() => {
+    lookupSeqRef.current += 1;
+    setCreatedResult(null);
+    setMatchedPatient(null);
+    setMatchingPatients([]);
+    setForceNewPatient(false);
+    setLookupStatus('idle');
+    setLookupError('');
+    setErrors({});
+    setSubmitError('');
+    setForm({
+      name: '',
+      age: '',
+      gender: '',
+      phone: '',
+      uhidLookup: '',
+      bloodGroup: '',
+      hasBP: false,
+      hasSugar: false,
+      hasOther: false,
+      otherCondition: '',
+      doctorId: doctorsRef.current[0]?.id || '',
+    });
+  }, []);
+
+  // Ensure leaving /reception/register (including Next.js 16 <Activity> cache) always resets for next registration
+  useEffect(() => {
+    const handleResetEvent = () => resetRegistrationForm();
+    window.addEventListener('hms:reset-registration', handleResetEvent);
+    return () => {
+      window.removeEventListener('hms:reset-registration', handleResetEvent);
+      resetRegistrationForm();
+    };
+  }, [resetRegistrationForm]);
 
   const applySelectedPatient = useCallback((patient: Patient) => {
     setForceNewPatient(false);
@@ -453,25 +492,7 @@ export default function RegisterPatientPage() {
                   icon={<Plus size={16} />}
                   className="flex-1 w-full justify-center min-h-[48px] font-semibold"
                   onClick={() => {
-                    setCreatedResult(null);
-                    setMatchedPatient(null);
-                    setMatchingPatients([]);
-                    setForceNewPatient(false);
-                    setLookupStatus('idle');
-                    setSubmitError('');
-                    setForm({
-                      name: '',
-                      age: '',
-                      gender: '',
-                      phone: '',
-                      uhidLookup: '',
-                      bloodGroup: '',
-                      hasBP: false,
-                      hasSugar: false,
-                      hasOther: false,
-                      otherCondition: '',
-                      doctorId: doctors[0]?.id || '',
-                    });
+                    resetRegistrationForm();
                     setTimeout(() => phoneInputRef.current?.focus(), 0);
                   }}
                 >
@@ -501,6 +522,7 @@ export default function RegisterPatientPage() {
                 </Button>
                 <Link
                   href="/reception"
+                  onClick={() => resetRegistrationForm()}
                   className="flex-1 min-h-[44px] px-4 text-xs font-semibold rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white text-[var(--text-body)] hover:bg-[var(--bg-tile)] transition-all flex items-center justify-center text-center cursor-pointer"
                 >
                   Return to Reception Queue
@@ -555,6 +577,7 @@ export default function RegisterPatientPage() {
       <div className="flex items-center gap-3 mb-5">
         <Link
           href="/reception"
+          onClick={() => resetRegistrationForm()}
           className="h-11 w-11 flex items-center justify-center rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-[var(--text-strong)] hover:bg-[var(--bg-tile)] hover:border-[var(--green-600)] transition-all cursor-pointer shadow-xs shrink-0"
           title="Back to Reception Desk"
           aria-label="Back to Reception Desk"
