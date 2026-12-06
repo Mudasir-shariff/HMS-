@@ -322,10 +322,14 @@ body {
 
   /* ── Format 1: A4 Full Sheet (Laser & Inkjet Desktop Printers) ── */
   .paper-a4 {
-    width: 100% !important;
-    max-width: 210mm !important;
+    width: 190mm !important;
+    max-width: 190mm !important;
+    min-height: 277mm !important;
     margin: 0 auto !important;
-    padding: 8mm !important;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
     font-size: 10pt !important;
     background: #ffffff !important;
     color: #000000 !important;

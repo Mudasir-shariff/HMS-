@@ -50,6 +50,7 @@ import {
   purgeAllRecordsFromSupabase,
 } from '@/lib/supabase/sync';
 import { useAuth } from '@/lib/auth/context';
+import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
 import { getYearMonth, formatMonthName, isOlderThanDays } from '@/lib/utils/date';
 import { isValidEmail, isValidIndianPhone, cleanIndianPhone, formatPhoneDisplay, PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
@@ -817,9 +818,19 @@ export default function AdminPage() {
                       </button>
 
                       <button
-                        title={u.id === currentUser?.id ? 'Cannot delete your active login session' : 'Delete User Login'}
+                        title={
+                          u.id === currentUser?.id
+                            ? 'Cannot delete your active login session'
+                            : u.id === SINGLE_LOGIN_IDS.DOCTOR || u.id === SINGLE_LOGIN_IDS.RECEPTIONIST
+                            ? 'Canonical hospital portal login cannot be deleted'
+                            : 'Delete User Login'
+                        }
                         onClick={() => promptDeleteUser(u)}
-                        disabled={u.id === currentUser?.id}
+                        disabled={
+                          u.id === currentUser?.id ||
+                          u.id === SINGLE_LOGIN_IDS.DOCTOR ||
+                          u.id === SINGLE_LOGIN_IDS.RECEPTIONIST
+                        }
                         className="h-10 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded-[var(--r-control)] bg-[var(--danger-bg)] text-[var(--danger)] hover:brightness-95 transition-colors disabled:opacity-30 disabled:cursor-not-allowed min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0"
                       >
                         <Trash2 size={14} />
@@ -1445,11 +1456,12 @@ export default function AdminPage() {
                 <select
                   id="admin-user-role"
                   value={editingUser.role}
+                  disabled={editingUser.role === 'doctor'}
                   onChange={(e) => setEditingUser({ ...editingUser, role: e.target.value as UserRole })}
-                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs capitalize"
+                  className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs capitalize disabled:bg-gray-50 disabled:text-[var(--text-muted)]"
                 >
                   <option value="admin">Super Admin</option>
-                  <option value="doctor">Doctor</option>
+                  {editingUser.role === 'doctor' && <option value="doctor">Doctor (Single Consultant)</option>}
                   <option value="receptionist">Receptionist</option>
                 </select>
               </div>

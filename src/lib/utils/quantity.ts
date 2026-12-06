@@ -25,6 +25,13 @@ export function calculateSmartQuantity(
     const dosesPerDay = (morning ? 1 : 0) + (afternoon ? 1 : 0) + (night ? 1 : 0);
     return Math.max(1, dosesPerDay * Math.max(1, numDays));
   }
+  if (type === 'injection') {
+    if (doctorEnteredQty && doctorEnteredQty > 0) {
+      return doctorEnteredQty;
+    }
+    const dosesPerDay = (morning ? 1 : 0) + (afternoon ? 1 : 0) + (night ? 1 : 0);
+    return Math.max(1, (dosesPerDay || 1) * Math.max(1, numDays));
+  }
   if (doctorEnteredQty && doctorEnteredQty > 0) {
     return doctorEnteredQty;
   }

@@ -199,7 +199,9 @@ export async function POST(request: NextRequest) {
 
         const isLegacyPlaceholderDoc =
           acc.role === 'doctor' &&
-          (dbProfile.full_name === 'Doctor RK' || dbProfile.specialization === 'General Medicine');
+          (dbProfile.full_name === 'Doctor RK' ||
+            dbProfile.full_name === 'Dr. Pruthveesh .R' ||
+            dbProfile.specialization === 'General Medicine');
 
         const resolvedFullName = isLegacyPlaceholderDoc ? acc.fullName : (dbProfile.full_name || acc.fullName);
         const resolvedSpec = isLegacyPlaceholderDoc ? acc.specialization : (dbProfile.specialization || acc.specialization);
@@ -296,6 +298,16 @@ export async function POST(request: NextRequest) {
 
     const dbProfile = profileRes?.data;
     if (dbProfile) {
+      if (dbProfile.role === 'doctor' && dbProfile.id !== SINGLE_LOGIN_IDS.DOCTOR) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'Legacy doctor login disabled. Only the single hospital doctor login (Doctor@RK) is active.',
+          },
+          { status: 403 }
+        );
+      }
+
       if (!dbProfile.is_active) {
         return NextResponse.json(
           {

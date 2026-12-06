@@ -616,14 +616,24 @@ DELETE FROM public.user_profiles WHERE email IN (
   '44444444-4444-4444-a444-444444444444'
 );
 
--- Delete legacy demo doctors
-DELETE FROM public.doctors WHERE full_name IN (
-  'Dr. Ramesh Gupta',
-  'Dr. Priya Sharma'
-) OR id IN (
-  '22222222-2222-4222-a222-222222222222',
-  '33333333-3333-4333-a333-333333333333'
-);
+-- Delete all extra/legacy doctor accounts & keep ONLY Dr. Pruthvesh R. (Doctor@RK)
+UPDATE public.visits
+SET doctor_id = '20000000-0000-4000-a000-000000000002'
+WHERE doctor_id IS DISTINCT FROM '20000000-0000-4000-a000-000000000002';
+
+UPDATE public.prescriptions
+SET doctor_id = '20000000-0000-4000-a000-000000000002'
+WHERE doctor_id IS DISTINCT FROM '20000000-0000-4000-a000-000000000002';
+
+UPDATE public.admissions
+SET doctor_id = '20000000-0000-4000-a000-000000000002'
+WHERE doctor_id IS DISTINCT FROM '20000000-0000-4000-a000-000000000002';
+
+DELETE FROM public.doctors
+WHERE id <> '20000000-0000-4000-a000-000000000002';
+
+DELETE FROM public.user_profiles
+WHERE role = 'doctor' AND id <> '20000000-0000-4000-a000-000000000002';
 
 -- Delete legacy demo beds & wards
 DELETE FROM public.beds WHERE id IN (
@@ -673,7 +683,7 @@ INSERT INTO public.user_profiles (
   '20000000-0000-4000-a000-000000000002',
   'Doctor@RK',
   'RK@1243',
-  'Dr. Pruthveesh .R',
+  'Dr. Pruthvesh R.',
   'doctor',
   'Trauma & Joint Replacement Surgeon',
   'OPD Room 1',
@@ -698,7 +708,7 @@ INSERT INTO public.doctors (
 ) VALUES (
   '20000000-0000-4000-a000-000000000002',
   '20000000-0000-4000-a000-000000000002',
-  'Dr. Pruthveesh .R',
+  'Dr. Pruthvesh R.',
   'Trauma & Joint Replacement Surgeon',
   'OPD Room 1',
   500,

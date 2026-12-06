@@ -66,112 +66,76 @@ export async function fetchDoctors(): Promise<Doctor[]> {
     const supabase = createClient();
     const res = await withTimeout(
       Promise.allSettled([
-        supabase.from('doctors').select('*').order('created_at', { ascending: true }),
-        supabase.from('user_profiles').select('*').eq('role', 'doctor').is('deleted_at', null),
+        supabase.from('doctors').select('*').eq('id', SINGLE_LOGIN_IDS.DOCTOR).maybeSingle(),
+        supabase.from('user_profiles').select('*').eq('id', SINGLE_LOGIN_IDS.DOCTOR).is('deleted_at', null).maybeSingle(),
       ])
     );
 
-    const docsRes = res?.[0]?.status === 'fulfilled' ? res[0].value : null;
-    const profilesRes = res?.[1]?.status === 'fulfilled' ? res[1].value : null;
+    const docRes = res?.[0]?.status === 'fulfilled' ? res[0].value : null;
+    const profileRes = res?.[1]?.status === 'fulfilled' ? res[1].value : null;
 
-    const docs = docsRes?.data || [];
-    const profiles = profilesRes?.data || [];
+    const doc = docRes?.data;
+    const user = profileRes?.data;
 
-    const doctorMap = new Map<string, Doctor>();
+    const rawName = doc?.full_name || user?.full_name;
+    const resolvedName =
+      !rawName || rawName === 'Doctor RK' || rawName === 'Dr. Pruthveesh .R'
+        ? 'Dr. Pruthvesh R.'
+        : rawName;
+    const rawSpec = doc?.specialization || user?.specialization;
+    const resolvedSpec =
+      !rawSpec || rawSpec === 'General Medicine'
+        ? 'Trauma & Joint Replacement Surgeon'
+        : rawSpec;
 
-    for (const doc of docs) {
-      const user = profiles.find((p: any) => p.id === doc.user_id || p.id === doc.id);
-      const key = doc.id || doc.user_id;
-      const isCanonicalDoc = doc.id === SINGLE_LOGIN_IDS.DOCTOR || doc.user_id === SINGLE_LOGIN_IDS.DOCTOR;
-      const rawName = doc.full_name || user?.full_name;
-      const rawSpec = doc.specialization || user?.specialization;
-      doctorMap.set(key, {
-        id: doc.id,
-        user_id: doc.user_id || doc.id,
-        full_name:
-          isCanonicalDoc && (!rawName || rawName === 'Doctor RK')
-            ? 'Dr. Pruthveesh .R'
-            : rawName || 'Dr. Consultant',
-        specialization:
-          isCanonicalDoc && (!rawSpec || rawSpec === 'General Medicine')
-            ? 'Trauma & Joint Replacement Surgeon'
-            : rawSpec || 'General Medicine',
-        qualification: isCanonicalDoc ? 'M.B.B.S, M.S. (Ortho)' : doc.qualification || undefined,
-        reg_number: isCanonicalDoc ? 'KMC No.: 76483' : doc.reg_number || undefined,
-        consultation_room: doc.consultation_room || user?.consultation_room || 'Room 1',
-        consultation_fee: doc.consultation_fee ?? user?.consultation_fee ?? 500,
-        opd_timings: doc.opd_timings || user?.opd_timings || '09:00 AM - 01:00 PM',
-        is_available: doc.is_available ?? true,
-        created_at: doc.created_at,
+    return [
+      {
+        id: SINGLE_LOGIN_IDS.DOCTOR,
+        user_id: SINGLE_LOGIN_IDS.DOCTOR,
+        full_name: resolvedName,
+        specialization: resolvedSpec,
+        qualification: doc?.qualification || 'M.B.B.S, M.S. (Ortho)',
+        reg_number: doc?.reg_number || 'KMC No.: 76483',
+        phone: doc?.phone || user?.phone || undefined,
+        consultation_room: doc?.consultation_room || user?.consultation_room || 'OPD Room 1',
+        consultation_fee: doc?.consultation_fee ?? user?.consultation_fee ?? 500,
+        opd_timings: doc?.opd_timings || user?.opd_timings || '09:00 AM - 01:00 PM',
+        is_available: doc?.is_available ?? user?.is_active ?? true,
+        created_at: doc?.created_at || user?.created_at || new Date().toISOString(),
         user: user
           ? {
-            id: user.id,
-            email: user.email || '',
-            full_name: user.full_name,
-            role: user.role,
-            phone: user.phone || undefined,
-            specialization: user.specialization,
-            consultation_room: user.consultation_room,
-            consultation_fee: user.consultation_fee,
-            opd_timings: user.opd_timings,
-            is_active: user.is_active,
-            created_at: user.created_at,
-          }
+              id: user.id,
+              email: user.email || 'Doctor@RK',
+              full_name: resolvedName,
+              role: 'doctor',
+              phone: user.phone || undefined,
+              specialization: resolvedSpec,
+              consultation_room: doc?.consultation_room || user.consultation_room || 'OPD Room 1',
+              consultation_fee: doc?.consultation_fee ?? user.consultation_fee ?? 500,
+              opd_timings: doc?.opd_timings || user.opd_timings || '09:00 AM - 01:00 PM',
+              is_active: user.is_active ?? true,
+              created_at: user.created_at,
+            }
           : undefined,
-      });
-    }
-
-    for (const prof of profiles) {
-      if (prof.role === 'doctor' && !doctorMap.has(prof.id)) {
-        doctorMap.set(prof.id, {
-          id: prof.id,
-          user_id: prof.id,
-          full_name: prof.full_name,
-          specialization: prof.specialization || 'General Medicine',
-          consultation_room: prof.consultation_room || 'Room 1',
-          consultation_fee: prof.consultation_fee ?? 500,
-          opd_timings: prof.opd_timings || '09:00 AM - 01:00 PM',
-          is_available: prof.is_active ?? true,
-          created_at: prof.created_at,
-          user: {
-            id: prof.id,
-            email: prof.email || '',
-            full_name: prof.full_name,
-            role: prof.role,
-            phone: prof.phone || undefined,
-            specialization: prof.specialization,
-            consultation_room: prof.consultation_room,
-            consultation_fee: prof.consultation_fee,
-            opd_timings: prof.opd_timings,
-            is_active: prof.is_active,
-            created_at: prof.created_at,
-          },
-        });
-      }
-    }
-
-    if (doctorMap.size === 0) {
-      return [
-        {
-          id: SINGLE_LOGIN_IDS.DOCTOR,
-          user_id: SINGLE_LOGIN_IDS.DOCTOR,
-          full_name: 'Dr. Pruthveesh .R',
-          specialization: 'Trauma & Joint Replacement Surgeon',
-          qualification: 'M.B.B.S, M.S. (Ortho)',
-          reg_number: 'KMC No.: 76483',
-          consultation_room: 'OPD Room 1',
-          consultation_fee: 500,
-          opd_timings: '09:00 AM - 01:00 PM',
-          is_available: true,
-          created_at: new Date().toISOString(),
-        },
-      ];
-    }
-
-    return Array.from(doctorMap.values());
+      },
+    ];
   } catch (err) {
     console.error('fetchDoctors error:', err);
-    return [];
+    return [
+      {
+        id: SINGLE_LOGIN_IDS.DOCTOR,
+        user_id: SINGLE_LOGIN_IDS.DOCTOR,
+        full_name: 'Dr. Pruthvesh R.',
+        specialization: 'Trauma & Joint Replacement Surgeon',
+        qualification: 'M.B.B.S, M.S. (Ortho)',
+        reg_number: 'KMC No.: 76483',
+        consultation_room: 'OPD Room 1',
+        consultation_fee: 500,
+        opd_timings: '09:00 AM - 01:00 PM',
+        is_available: true,
+        created_at: new Date().toISOString(),
+      },
+    ];
   }
 }
 

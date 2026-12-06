@@ -22,7 +22,16 @@ import {
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Card, CardHeader, Button, Textarea, Input, Dialog, useToast } from '@/components/ui';
 import { useShellUi } from '@/components/layout';
-import { BrandLogo } from '@/components/ui/brand-logo';
+import {
+  INJECTION_ROUTES,
+  decodeCustomUnitAndRoute,
+  encodeCustomUnitWithRoute,
+  formatDosageTimingWords,
+  formatDurationLabel,
+  formatFoodOrRouteLabel,
+  formatPrescriptionUnit,
+  inferInjectionRoute,
+} from '@/lib/utils/prescription-format';
 import {
   useDoctors,
   useHospitalSettings,
@@ -66,8 +75,8 @@ const CLINICAL_TEMPLATES = [
     instructions: 'Drink warm fluids. Rest for 3 days. Light home-cooked meals.',
     followUpDays: 3,
     medicines: [
-      { name: 'Paracetamol 500mg', type: 'tablet', morning: true, afternoon: false, night: true, relation: 'after_food' as const, days: 5 },
-      { name: 'Ambroxol Cough Syrup 100ml', type: 'syrup', morning: true, afternoon: true, night: true, relation: 'after_food' as const, days: 5 },
+      { name: 'Paracetamol 650mg (Dolo 650)', type: 'tablet', morning: true, afternoon: false, night: true, relation: 'after_food' as const, days: 5 },
+      { name: 'Syrup Ambroxol + Terbutaline + Guaiphenesin', type: 'syrup', morning: true, afternoon: true, night: true, relation: 'after_food' as const, days: 5 },
       { name: 'Cetirizine 10mg', type: 'tablet', morning: false, afternoon: false, night: true, relation: 'after_food' as const, days: 5 },
     ],
   },
@@ -180,7 +189,10 @@ function PrescribeContent() {
   const rawDocSpec = matchedDoctor?.specialization || user?.specialization;
   const doctor = {
     id: matchedDoctor?.id || doctorId,
-    full_name: !rawDocName || rawDocName === 'Doctor RK' ? 'Dr. Pruthveesh .R' : rawDocName,
+    full_name:
+      !rawDocName || rawDocName === 'Doctor RK' || rawDocName === 'Dr. Pruthveesh .R'
+        ? 'Dr. Pruthvesh R.'
+        : rawDocName,
     specialization:
       !rawDocSpec || rawDocSpec === 'General Medicine' ? 'Trauma & Joint Replacement Surgeon' : rawDocSpec,
     qualification:
@@ -297,6 +309,7 @@ function PrescribeContent() {
   const [customName, setCustomName] = useState('');
   const [customType, setCustomType] = useState<'tablet' | 'capsule' | 'syrup' | 'injection' | 'other'>('injection');
   const [customUnit] = useState('vial');
+  const [customRoute, setCustomRoute] = useState<string>('IV / IM');
   const [customQty, setCustomQty] = useState(1);
   const [customMorning] = useState(true);
   const [customAfternoon] = useState(false);
@@ -363,11 +376,17 @@ function PrescribeContent() {
   }
 
   function addMedicine(drug: (typeof drugs)[0]) {
-    const days = 5;
-    const morning = true;
-    const afternoon = false;
-    const night = true;
+    const isInjection = drug.drug_type === 'injection';
+    const freq = drug.defaultFrequency || (isInjection ? 'stat' : 'bd');
+
+    const morning = freq === 'stat' || freq === 'od' || freq === 'bd' || freq === 'tds';
+    const afternoon = freq === 'tds';
+    const night = freq === 'bd' || freq === 'tds';
+    const days = isInjection ? (drug.defaultDays ?? 1) : 5;
     const qty = getSuggestedQty(drug.drug_type, morning, afternoon, night, days);
+    const resolvedUnit = isInjection
+      ? encodeCustomUnitWithRoute(drug.unit || 'vial', drug.defaultRoute || inferInjectionRoute(drug.name))
+      : drug.unit;
 
     setMedicines((prev) => [
       ...prev,
@@ -382,6 +401,7 @@ function PrescribeContent() {
         relation: 'after_food',
         days,
         qty,
+        customUnit: resolvedUnit,
       },
     ]);
     setDrugSearch('');
@@ -391,6 +411,10 @@ function PrescribeContent() {
   function handleAddCustomItem() {
     if (!customName.trim()) return;
     const qty = customType === 'syrup' ? 1 : customQty || 1;
+    const resolvedUnit =
+      customType === 'injection'
+        ? encodeCustomUnitWithRoute(customUnit, customRoute)
+        : customUnit;
     setMedicines((prev) => [
       ...prev,
       {
@@ -405,7 +429,7 @@ function PrescribeContent() {
         days: customDays,
         qty,
         isCustom: true,
-        customUnit,
+        customUnit: resolvedUnit,
       },
     ]);
     setCustomName('');
@@ -452,11 +476,49 @@ function PrescribeContent() {
         const updated = { ...m, [key]: value };
         if (updated.type === 'syrup') {
           updated.qty = 1; // Syrup is always 1 bottle by default (PRD v1.1)
-        } else if (updated.type === 'tablet' || updated.type === 'capsule') {
-          const doseCount = (updated.morning ? 1 : 0) + (updated.afternoon ? 1 : 0) + (updated.night ? 1 : 0);
-          updated.qty = Math.max(1, (doseCount || 1) * updated.days);
+        } else if (updated.type === 'tablet' || updated.type === 'capsule' || updated.type === 'injection') {
+          updated.qty = calculateSmartQuantity(
+            updated.type,
+            updated.morning,
+            updated.afternoon,
+            updated.night,
+            updated.days
+          );
         }
         return updated;
+      })
+    );
+  }
+
+  function setInjectionSchedule(id: string, preset: 'stat' | 'od' | 'bd' | 'tds') {
+    setMedicines((prev) =>
+      prev.map((m) => {
+        if (m.id !== id) return m;
+        const morning = true;
+        const afternoon = preset === 'tds';
+        const night = preset === 'bd' || preset === 'tds';
+        const days = preset === 'stat' ? 1 : Math.max(1, m.days);
+        return {
+          ...m,
+          morning,
+          afternoon,
+          night,
+          days,
+          qty: calculateSmartQuantity(m.type, morning, afternoon, night, days),
+        };
+      })
+    );
+  }
+
+  function setInjectionRoute(id: string, route: string) {
+    setMedicines((prev) =>
+      prev.map((m) => {
+        if (m.id !== id) return m;
+        const decoded = decodeCustomUnitAndRoute(m.customUnit);
+        return {
+          ...m,
+          customUnit: encodeCustomUnitWithRoute(decoded.unit || 'vial', route),
+        };
       })
     );
   }
@@ -809,15 +871,30 @@ function PrescribeContent() {
       `Patient: ${patientName} (Token #${token})\n` +
       `Doctor: ${doctor.full_name} (${doctor.specialization})\n\n` +
       `Medicines:\n` +
-      medicines.map((m) => `• ${m.name} - ${m.morning ? '1' : '0'}-${m.afternoon ? '1' : '0'}-${m.night ? '1' : '0'} (${m.relation === 'before_food' ? 'Before food' : 'After food'}) x ${m.days} days`).join('\n') +
+      medicines
+        .map((m) => {
+          const schedule = formatDosageTimingWords(m.morning, m.afternoon, m.night, m.type, m.days);
+          const timingOrRoute = formatFoodOrRouteLabel(m.type, m.relation, m.name, m.customUnit);
+          const duration = formatDurationLabel(m.days, m.type, m.morning, m.afternoon, m.night);
+          return `• ${m.name} — ${schedule} (${timingOrRoute}) · ${duration}`;
+        })
+        .join('\n') +
       `\n\nAdvice: ${buildCombinedInstructions().replace(/\n/g, ' | ')}\n` +
       (followUp ? `Follow-up on: ${new Date(followUp).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}\n` : '') +
       `Get well soon!`
     );
     const waShareUrl = `https://wa.me/91${patientPhone}?text=${shareMessage}`;
 
+    const pageCss =
+      printLayout === 'thermal'
+        ? '@page { size: 80mm auto; margin: 2mm; }'
+        : printLayout === 'A5'
+        ? '@page { size: A5 portrait; margin: 6mm; }'
+        : '@page { size: A4 portrait; margin: 10mm; }';
+
     return (
       <div className="py-4 max-w-4xl mx-auto">
+        <style>{`@media print { ${pageCss} }`}</style>
         {/* Toast Notification for Hospital Print Relay */}
         {queuedPrinterSuccess && (
           <div className="no-print mb-4 p-4 rounded-[var(--r-tile)] bg-[var(--success-bg)] border border-[var(--success)] text-xs text-[#2A6E24] flex items-center gap-2">
@@ -1044,18 +1121,19 @@ function PrescribeContent() {
                   <div className="font-bold uppercase text-[10px] mb-1">DRUGS (Rx):</div>
                   <div className="divide-y divide-dotted divide-gray-300 space-y-1">
                     {medicines.map((m, idx) => {
-                      const freq = `${m.morning ? '1' : '0'}-${m.afternoon ? '1' : '0'}-${m.night ? '1' : '0'}`;
-                      const timing = m.relation === 'before_food' ? 'Before food' : 'After food';
-                      const unit = m.type === 'syrup' ? '1 Bottle' : m.type === 'injection' ? '1 Vial' : '1 Tab';
+                      const schedule = formatDosageTimingWords(m.morning, m.afternoon, m.night, m.type, m.days);
+                      const timingOrRoute = formatFoodOrRouteLabel(m.type, m.relation, m.name, m.customUnit);
+                      const unit = formatPrescriptionUnit(m.type, m.name, m.customUnit);
+                      const duration = formatDurationLabel(m.days, m.type, m.morning, m.afternoon, m.night);
 
                       return (
                         <div key={m.id || idx} className="pt-1 text-[10px] avoid-break">
                           <div className="flex justify-between font-bold items-baseline gap-2">
                             <span className="min-w-0 break-words">{idx + 1}. {m.name}</span>
-                            <span className="shrink-0">{m.days}d</span>
+                            <span className="shrink-0">{duration}</span>
                           </div>
                           <div className="text-[9px] text-gray-700 pl-2">
-                            {unit} • Dose: {freq} • {timing}
+                            {unit} • {schedule} • {timingOrRoute}
                           </div>
                         </div>
                       );
@@ -1129,7 +1207,6 @@ function PrescribeContent() {
                   <p className="font-bold">{doctor.full_name}</p>
                   <p className="text-[8.5px] text-gray-600">Doctor&apos;s Signature / Seal</p>
                   <p className="text-[8px] text-gray-500 mt-2">Please follow advice · Consult if symptoms worsen</p>
-                  <p className="text-[7.5px] text-gray-400 font-sans mt-0.5">Radha Krishna HMS · opti-x.in</p>
                 </div>
               </div>
             );
@@ -1138,205 +1215,227 @@ function PrescribeContent() {
           return (
             <div
               id="printable-prescription"
-              className={`bg-white text-black font-sans mx-auto shadow-md border border-gray-300 ${
+              className={`bg-white text-slate-900 font-sans mx-auto shadow-md border border-gray-300 flex flex-col justify-between ${
                 printLayout === 'A5'
-                  ? 'paper-a5 max-w-[148mm] min-h-[210mm] print:min-h-0 p-6 text-[11px]'
-                  : 'paper-a4 max-w-[210mm] min-h-[297mm] print:min-h-0 p-8 sm:p-12 text-xs'
+                  ? 'paper-a5 w-full max-w-[148mm] min-h-[210mm] print:min-h-0 p-5 text-[11px]'
+                  : 'paper-a4 w-full max-w-[210mm] min-h-[297mm] p-8 sm:p-10 text-xs'
               }`}
             >
-              {/* 1. Header: Hospital Brand & Info */}
-              <div className="flex justify-between items-start pb-2 border-b-2 border-[#134e4a]">
-                <div className="flex items-center gap-3">
-                  <BrandLogo className="h-12 w-auto object-contain" />
-                  <div>
-                    <h1 className="font-serif text-2xl sm:text-[28px] font-bold tracking-wide text-[#134e4a] uppercase leading-tight">
+              <div>
+                {/* 1. RxKite-Style Clean Clinic & Doctor Letterhead (No Logo, No opti-x) */}
+                <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 pb-3.5 border-b-2 border-[#0f5132]">
+                  <div className="min-w-0">
+                    <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0f5132] uppercase leading-tight">
                       {settings.hospital_name || 'RADHA KRISHNA HOSPITAL'}
                     </h1>
-                    <p className="font-serif text-[11px] sm:text-xs font-semibold tracking-[0.2em] text-gray-800 uppercase mt-0.5">
+                    <p className="text-[11px] font-bold tracking-[0.16em] text-slate-700 uppercase mt-0.5">
                       {settings.prescription_header || 'MULTISPECIALITY CARE'}
                     </p>
-                    <p className="text-[10px] sm:text-[11px] text-gray-600 mt-1">
+                    <p className="text-[11px] text-slate-600 mt-1 max-w-md leading-snug">
                       {settings.address || 'Ward No. 10, Near Rama Mandir Road, NR Extension, Chintamani, Karnataka'}
                     </p>
+                    {settings.phone && (
+                      <p className="text-[11px] text-slate-700 font-medium mt-0.5">Ph: {settings.phone}</p>
+                    )}
                   </div>
-                </div>
-                <div className="text-right">
-                  <p className="font-serif text-sm sm:text-base font-bold text-[#b91c1c] uppercase tracking-wider">
-                    PRESCRIPTION
-                  </p>
-                  <p className="italic text-[10px] sm:text-[11px] text-gray-500 mt-0.5">
-                    Powered by opti-x.in
-                  </p>
-                </div>
-              </div>
 
-              {/* 2. Patient Details Row 1 & 2 */}
-              <div className="font-mono text-xs sm:text-[13px] text-gray-900 py-2.5 border-b border-gray-400 space-y-1.5">
-                <div className="flex justify-between items-center">
-                  <div className="w-1/3">
-                    Patient: <strong className="font-bold">{patientName}</strong>
-                  </div>
-                  <div className="w-1/3 text-center">
-                    {age} Y / {patientGender}
-                  </div>
-                  <div className="w-1/3 text-right">
-                    Patient ID: <strong className="font-bold font-mono">{uhid}</strong>
-                  </div>
-                </div>
-                <div className="flex justify-between items-center text-gray-700 text-[11px] sm:text-xs">
-                  <div>MOB: {patientPhone || activePatient?.phone || '—'}</div>
-                  <div className="text-right">
-                    {currentDateFormatted} &nbsp;&nbsp;&nbsp; {currentTimeFormatted}
+                  <div className="sm:text-right shrink-0">
+                    <p className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
+                      {doctor.full_name}
+                    </p>
+                    <p className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                      {doctor.qualification || 'M.B.B.S, M.S. (Ortho)'}
+                    </p>
+                    {doctor.specialization && (
+                      <p className="text-[11px] text-slate-600">{doctor.specialization}</p>
+                    )}
+                    {doctor.reg_number && (
+                      <p className="text-[11px] font-mono font-semibold text-slate-800 mt-0.5">
+                        {doctor.reg_number}
+                      </p>
+                    )}
                   </div>
                 </div>
-              </div>
 
-              {/* 3. Doctor Row */}
-              <div className="font-mono text-xs sm:text-[13px] text-gray-900 py-2.5 flex justify-between items-start gap-3 border-b border-gray-400">
-                <div>
-                  Doctor: <strong className="font-bold">{doctor.full_name}</strong>{' '}
-                  <span className="text-[11px] font-semibold">({doctor.qualification || 'M.B.B.S, M.S. (Ortho)'})</span>
-                  {doctor.specialization && (
-                    <span className="block text-[11px] text-gray-700 mt-0.5">{doctor.specialization}</span>
+                {/* 2. RxKite Patient & Encounter Metadata Strip */}
+                <div className="mt-3 rounded border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5">
+                    <div>
+                      <span className="text-slate-500">Patient Name: </span>
+                      <strong className="font-bold text-slate-900">{patientName}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Age / Sex: </span>
+                      <strong className="font-semibold text-slate-900">{age} Y / {patientGender}</strong>
+                    </div>
+                    <div className="sm:text-right">
+                      <span className="text-slate-500">UHID: </span>
+                      <strong className="font-mono font-bold text-slate-900">{uhid}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Mobile: </span>
+                      <span className="font-medium text-slate-800">{patientPhone || activePatient?.phone || '—'}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500">Token No.: </span>
+                      <strong className="font-mono font-semibold text-slate-900">#{String(token).padStart(2, '0')}</strong>
+                    </div>
+                    <div className="sm:text-right text-slate-700">
+                      {currentDateFormatted} · {currentTimeFormatted}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Diagnosis Section */}
+                <div className="py-3 border-b border-slate-200">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">Diagnosis</p>
+                  <p className="text-xs sm:text-[13px] font-semibold text-slate-900">
+                    {diagnosis || 'Clinical evaluation & symptomatic management'}
+                  </p>
+                </div>
+
+                {/* 4. Rx Medication Table (RxKite Tabular Layout with Readable Words) */}
+                <div className="py-3">
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className="text-xl font-serif font-bold text-[#0f5132] leading-none">℞</span>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                      Medications &amp; Injections
+                    </span>
+                  </div>
+
+                  <div className="border border-slate-300 rounded overflow-hidden">
+                    <div className="grid grid-cols-12 gap-2 bg-slate-100 border-b border-slate-300 px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-700">
+                      <span className="col-span-5">Medicine / Strength</span>
+                      <span className="col-span-3">Dosage &amp; Schedule</span>
+                      <span className="col-span-2">Timing / Route</span>
+                      <span className="col-span-2 text-right">Duration</span>
+                    </div>
+
+                    <div className="divide-y divide-slate-200">
+                      {medicines.map((m, idx) => {
+                        const scheduleWords = formatDosageTimingWords(m.morning, m.afternoon, m.night, m.type, m.days);
+                        const timingOrRoute = formatFoodOrRouteLabel(m.type, m.relation, m.name, m.customUnit);
+                        const unit = formatPrescriptionUnit(m.type, m.name, m.customUnit);
+                        const duration = formatDurationLabel(m.days, m.type, m.morning, m.afternoon, m.night);
+
+                        return (
+                          <div key={m.id || idx} className="grid grid-cols-12 gap-2 px-3 py-2.5 items-start text-xs avoid-break">
+                            <div className="col-span-5 min-w-0">
+                              <p className="font-bold text-slate-900 leading-snug break-words">
+                                {idx + 1}. {m.name}
+                              </p>
+                              <p className="text-[10.5px] text-slate-500 mt-0.5 pl-3">
+                                {unit}
+                              </p>
+                            </div>
+                            <div className="col-span-3 font-semibold text-slate-800 leading-snug">
+                              {scheduleWords}
+                            </div>
+                            <div className="col-span-2 text-[11px] text-slate-700 leading-snug">
+                              {timingOrRoute}
+                            </div>
+                            <div className="col-span-2 text-right font-semibold text-slate-900">
+                              {duration}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Diagnostic & Lab Test Orders (if any) */}
+                {labTests.length > 0 && (
+                  <div className="my-2.5 p-3 rounded border border-slate-300 bg-slate-50/50 text-xs avoid-break">
+                    <p className="font-bold text-slate-800 uppercase mb-1 text-[10.5px] tracking-wider">
+                      Investigations / Lab Tests Advised
+                    </p>
+                    <p className="text-slate-800 text-xs">
+                      {labTests.map((t, idx) => `${idx + 1}. ${t}`).join('   ·   ')}
+                    </p>
+                  </div>
+                )}
+
+                {/* 6. Instructions & Orthopedic Precautions */}
+                <div className="border border-slate-300 rounded p-3 my-2.5 text-xs avoid-break">
+                  <p className="font-bold text-slate-800 uppercase mb-1.5 text-[10.5px] tracking-wider">
+                    Advice &amp; Instructions
+                  </p>
+                  <div className="space-y-1 text-slate-800 pl-1 text-[11.5px]">
+                    {instructionLines.map((line, idx) => (
+                      <p key={idx}>{idx + 1}. {line}</p>
+                    ))}
+                  </div>
+
+                  {(includeAvoidStamp || includeNoMassageStamp || includeAllergyStamp) && (
+                    <div className="mt-2.5 pt-2.5 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {includeAvoidStamp && (
+                        <div className="border-2 border-indigo-900 rounded p-2 bg-indigo-50/20 text-indigo-950">
+                          <p className="font-extrabold uppercase underline tracking-wider text-[11px] mb-1">
+                            AVOID
+                          </p>
+                          <ol className="text-[10.5px] font-bold space-y-0.5 leading-snug">
+                            <li>1. LIFTING</li>
+                            <li>2. BENDING</li>
+                            <li>3. ROAD TRAVEL</li>
+                            <li>4. PROLONGED SITTINGS</li>
+                          </ol>
+                        </div>
+                      )}
+                      {includeNoMassageStamp && (
+                        <div className="border-2 border-indigo-900 rounded p-2 bg-indigo-50/20 text-indigo-950 flex flex-col justify-center">
+                          <div className="text-[11px] font-extrabold space-y-0.5 tracking-wide">
+                            <p>☞ NO MASSAGE</p>
+                            <p>☞ NO OINTMENT</p>
+                            <p>☞ NO HOT WATER</p>
+                          </div>
+                        </div>
+                      )}
+                      {includeAllergyStamp && (
+                        <div className="border-2 border-red-800 rounded p-2 bg-red-50/30 text-red-950 flex flex-col justify-center">
+                          <p className="font-extrabold uppercase underline tracking-wider text-[11px] mb-1">
+                            IF ALLERGY
+                          </p>
+                          <p className="text-[10.5px] font-bold leading-snug">
+                            STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL
+                          </p>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
-                {doctor.reg_number && (
-                  <div className="text-right shrink-0">
-                    <span className="font-semibold">{doctor.reg_number}</span>
+
+                {/* 7. Follow Up & Additional Note */}
+                <div className="border border-slate-300 rounded px-3 py-2.5 my-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 avoid-break">
+                  <div>
+                    <span className="font-bold text-slate-800 uppercase text-[10.5px] tracking-wider">Follow-Up: </span>
+                    <span className="text-slate-900 font-medium">
+                      {followUp ? `${followUpFormatted} (after ${followUpDaysDiff} ${followUpDaysDiff === 1 ? 'day' : 'days'})` : 'Review as needed / return SOS'}
+                    </span>
                   </div>
-                )}
-              </div>
-
-              {/* 4. Diagnosis Block */}
-              <div className="font-mono text-xs sm:text-[13px] text-gray-900 py-2.5 border-b border-gray-400">
-                <p className="font-bold uppercase tracking-wider mb-1">DIAGNOSIS:</p>
-                <p className="pl-4 text-gray-800">
-                  {diagnosis || 'Clinical evaluation & symptomatic management'}
-                </p>
-              </div>
-
-              {/* 5. Drugs (Rx) Block */}
-              <div className="font-mono text-xs sm:text-[13px] py-2.5">
-                <p className="font-bold text-gray-900 uppercase tracking-wider mb-2">DRUGS (Rx):</p>
-
-                {/* Hairline column headers */}
-                <div className="border-y border-gray-400 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-gray-700 flex justify-between items-center">
-                  <span className="w-1/2">MEDICINE / STRENGTH</span>
-                  <span className="w-1/4 text-center">DOSAGE / TIMING</span>
-                  <span className="w-1/4 text-right">DURATION</span>
-                </div>
-
-                {/* Drugs numbered list */}
-                <div className="divide-y divide-gray-200 mt-1">
-                  {medicines.map((m, idx) => {
-                    const freq = `${m.morning ? '1' : '0'}-${m.afternoon ? '1' : '0'}-${m.night ? '1' : '0'}`;
-                    const timing = m.relation === 'before_food' ? 'Before food' : 'After food';
-                    const unit = m.type === 'syrup' ? '1 Bottle' : m.type === 'injection' ? '1 Vial' : '1 Tab';
-
-                    return (
-                      <div key={m.id || idx} className="py-2.5 avoid-break">
-                        <div className="flex justify-between items-baseline gap-3">
-                          <span className="font-bold text-black text-sm min-w-0 break-words">
-                            {idx + 1}. {m.name}
-                          </span>
-                          <span className="font-semibold text-black text-right shrink-0">
-                            {m.days} days
-                          </span>
-                        </div>
-                        <div className="pl-4 text-[11px] sm:text-xs text-gray-700 mt-0.5">
-                          {unit} &nbsp;•&nbsp; Dose: {freq} &nbsp;•&nbsp; {timing}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {additionalNote && (
+                    <div className="text-[11px] text-slate-600">
+                      <span className="font-semibold">Note: </span>
+                      <span>{additionalNote}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Diagnostic & Lab Test Orders (if any) */}
-              {labTests.length > 0 && (
-                <div className="my-2.5 p-3 rounded border border-gray-300 font-mono text-xs">
-                  <p className="font-bold text-gray-900 uppercase mb-1 text-[11px]">LAB TESTS ORDERED:</p>
-                  <p className="text-gray-800 text-[11px] pl-2">
-                    {labTests.map((t, idx) => `${idx + 1}. ${t}`).join('   ·   ')}
-                  </p>
-                </div>
-              )}
-
-              {/* 6. Instructions Box */}
-              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px] avoid-break">
-                <p className="font-bold text-black uppercase mb-1.5">INSTRUCTIONS:</p>
-                <div className="space-y-1 text-gray-800 pl-1 text-[11px] sm:text-xs">
-                  {instructionLines.map((line, idx) => (
-                    <p key={idx}>{idx + 1}. {line}</p>
-                  ))}
-                </div>
-
-                {(includeAvoidStamp || includeNoMassageStamp || includeAllergyStamp) && (
-                  <div className="mt-3 pt-3 border-t border-gray-300 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {includeAvoidStamp && (
-                      <div className="border-2 border-indigo-900 rounded p-2.5 bg-indigo-50/20 text-indigo-950">
-                        <p className="font-extrabold uppercase underline tracking-wider text-xs mb-1">
-                          AVOID
-                        </p>
-                        <ol className="text-[11px] font-bold space-y-0.5 leading-snug">
-                          <li>1. LIFTING</li>
-                          <li>2. BENDING</li>
-                          <li>3. ROAD TRAVEL</li>
-                          <li>4. PROLONGED SITTINGS</li>
-                        </ol>
-                      </div>
-                    )}
-                    {includeNoMassageStamp && (
-                      <div className="border-2 border-indigo-900 rounded p-2.5 bg-indigo-50/20 text-indigo-950 flex flex-col justify-center">
-                        <div className="text-xs font-extrabold space-y-1 tracking-wide">
-                          <p>☞ NO MASSAGE</p>
-                          <p>☞ NO OINTMENT</p>
-                          <p>☞ NO HOT WATER</p>
-                        </div>
-                      </div>
-                    )}
-                    {includeAllergyStamp && (
-                      <div className="border-2 border-red-800 rounded p-2.5 bg-red-50/30 text-red-950 flex flex-col justify-center">
-                        <p className="font-extrabold uppercase underline tracking-wider text-xs mb-1">
-                          IF ALLERGY
-                        </p>
-                        <p className="text-[11px] font-bold leading-snug">
-                          STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 7. Follow Up Box */}
-              <div className="border border-gray-800 rounded-lg p-3.5 my-3 font-mono text-xs sm:text-[13px] avoid-break">
-                <p className="font-bold text-black uppercase mb-1">FOLLOW UP:</p>
-                <p className="text-gray-800 pl-1 text-[11px] sm:text-xs">
-                  {followUp ? `${followUpFormatted} / return after ${followUpDaysDiff} days` : 'Review as needed / return SOS'}
-                </p>
-              </div>
-
-              {/* 8. Additional Note */}
-              {additionalNote && (
-                <div className="font-mono text-xs sm:text-[13px] text-gray-700 my-2.5 pl-1 avoid-break">
-                  <span className="font-semibold">Additional note: </span>
-                  <span>{additionalNote}</span>
-                </div>
-              )}
-
-              {/* 9. Footer & Doctor Signature Block */}
-              <div className="mt-8 pt-3 border-t border-gray-400 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs font-mono signature-block avoid-break">
-                <div className="text-[10px] sm:text-[11px] text-gray-600 max-w-sm space-y-0.5">
+              {/* 8. Footer & Doctor Signature Block (Anchored cleanly to bottom of A4 sheet) */}
+              <div className="mt-6 pt-3 border-t border-slate-300 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs signature-block avoid-break">
+                <div className="text-[10.5px] text-slate-600 max-w-sm">
                   <p className="italic">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</p>
-                  <p className="text-[9px] text-gray-500 font-sans">Radha Krishna HMS · Engineered by opti-x.in</p>
                 </div>
                 <div className="text-right min-w-[220px]">
-                  <p className="text-[11px] text-gray-700 mb-8 font-semibold">Doctor&apos;s Signature / Seal</p>
-                  <p className="font-bold text-sm text-black">{doctor.full_name}</p>
-                  <p className="text-[10px] sm:text-[11px] text-gray-700 mt-0.5">
-                    {doctor.qualification || doctor.specialization || 'MBBS, MD'}
-                    {doctor.reg_number ? ` | Reg. ${doctor.reg_number}` : ''}
+                  <div className="h-9" />
+                  <p className="text-[11px] text-slate-600 border-t border-slate-400 pt-1 font-semibold">
+                    Doctor&apos;s Signature / Seal
+                  </p>
+                  <p className="font-bold text-sm text-slate-900 mt-0.5">{doctor.full_name}</p>
+                  <p className="text-[10.5px] text-slate-700">
+                    {doctor.qualification || 'M.B.B.S, M.S. (Ortho)'}
+                    {doctor.reg_number ? ` · ${doctor.reg_number}` : ''}
                   </p>
                 </div>
               </div>
@@ -1782,6 +1881,26 @@ function PrescribeContent() {
                 </div>
               </div>
 
+              {customType === 'injection' && (
+                <div>
+                  <label htmlFor="custom-item-route" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
+                    Administration Route
+                  </label>
+                  <select
+                    id="custom-item-route"
+                    value={customRoute}
+                    onChange={(e) => setCustomRoute(e.target.value)}
+                    className="h-11 w-full rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-2.5 text-base sm:text-xs"
+                  >
+                    {INJECTION_ROUTES.map((route) => (
+                      <option key={route} value={route}>
+                        {route}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-[var(--line-soft)]">
                 <Button size="sm" variant="secondary" onClick={() => setShowCustomItemModal(false)}>
                   Cancel
@@ -1805,7 +1924,25 @@ function PrescribeContent() {
             </p>
           ) : (
             <div className="flex flex-col gap-3">
-              {medicines.map((m) => (
+              {medicines.map((m) => {
+                const isInjection = m.type === 'injection';
+                const currentRoute = isInjection ? inferInjectionRoute(m.name, m.customUnit) : null;
+                const schedulePreview = formatDosageTimingWords(m.morning, m.afternoon, m.night, m.type, m.days);
+                const unitLabel = formatPrescriptionUnit(m.type, m.name, m.customUnit);
+                const activeCount = (m.morning ? 1 : 0) + (m.afternoon ? 1 : 0) + (m.night ? 1 : 0);
+                const activeInjPreset = !isInjection
+                  ? null
+                  : activeCount <= 1 && m.days <= 1
+                  ? 'stat'
+                  : activeCount === 1
+                  ? 'od'
+                  : activeCount === 2 && m.morning && m.night && !m.afternoon
+                  ? 'bd'
+                  : activeCount === 3
+                  ? 'tds'
+                  : null;
+
+                return (
                 <div
                   key={m.id}
                   className="bg-white rounded-[var(--r-tile)] p-4 sm:p-4.5 border border-[var(--line-soft)] shadow-2xs hover:border-[var(--line-strong)] transition-all"
@@ -1816,6 +1953,9 @@ function PrescribeContent() {
                         <p className="text-sm font-semibold text-[var(--text-strong)]">{m.name}</p>
                         <span className="text-[10px] uppercase text-[var(--text-muted)] font-medium px-2 py-0.5 bg-white rounded-full border border-[var(--line-soft)]">
                           {m.type}
+                        </span>
+                        <span className="text-[11px] font-medium text-[var(--green-800)] bg-[var(--sage-100)] px-2 py-0.5 rounded-full">
+                          {schedulePreview}
                         </span>
                         {m.isCustom && (
                           <span className="text-[9px] bg-purple-100 text-purple-800 px-1.5 py-0.5 rounded font-bold">
@@ -1834,56 +1974,105 @@ function PrescribeContent() {
                     </button>
                   </div>
 
-                  {/* Timing Toggle Chips */}
-                  <div className="flex flex-wrap gap-2 mb-3 text-xs">
-                    {(
-                      [
-                        { key: 'morning', label: 'Morning', active: m.morning },
-                        { key: 'afternoon', label: 'Afternoon', active: m.afternoon },
-                        { key: 'night', label: 'Night', active: m.night },
-                      ] as const
-                    ).map((slot) => (
-                      <button
-                        key={slot.key}
-                        type="button"
-                        aria-pressed={slot.active}
-                        onClick={() => updateMedicine(m.id, slot.key, !slot.active)}
-                        className={clsx(
-                          'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all inline-flex items-center gap-1.5 cursor-pointer',
-                          slot.active
-                            ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-2xs ring-2 ring-[var(--green-900)]/15'
-                            : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
-                        )}
-                      >
-                        {slot.active && <Check size={12} />}
-                        <span>{slot.label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Food Relation & Days */}
-                  <div className="flex items-center justify-between gap-3 flex-wrap text-xs pt-2.5 border-t border-[var(--line-soft)]">
-                    <div className="flex gap-2 flex-wrap">
-                      {(['before_food', 'after_food'] as const).map((r) => {
-                        const isSelected = m.relation === r;
-                        return (
-                          <button
-                            key={r}
-                            type="button"
-                            aria-pressed={isSelected}
-                            onClick={() => updateMedicine(m.id, 'relation', r)}
-                            className={clsx(
-                              'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all cursor-pointer',
-                              isSelected
-                                ? 'bg-[var(--sage-100)] border-[var(--green-700)] text-[var(--green-900)] ring-1 ring-[var(--green-700)]'
-                                : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
-                            )}
-                          >
-                            {r === 'before_food' ? 'Before Food' : 'After Food'}
-                          </button>
-                        );
-                      })}
+                  {/* Schedule Selector: Parenteral Presets for Injections vs Morning/Afternoon/Night for Oral */}
+                  {isInjection ? (
+                    <div className="flex flex-wrap gap-2 mb-3 text-xs">
+                      {(
+                        [
+                          { id: 'stat', label: 'STAT (Single Dose)' },
+                          { id: 'od', label: 'OD (Once Daily)' },
+                          { id: 'bd', label: 'BD (Morning & Night)' },
+                          { id: 'tds', label: 'TDS (3 Times Daily)' },
+                        ] as const
+                      ).map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={activeInjPreset === preset.id}
+                          onClick={() => setInjectionSchedule(m.id, preset.id)}
+                          className={clsx(
+                            'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all inline-flex items-center gap-1.5 cursor-pointer',
+                            activeInjPreset === preset.id
+                              ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-2xs ring-2 ring-[var(--green-900)]/15'
+                              : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                          )}
+                        >
+                          {activeInjPreset === preset.id && <Check size={12} />}
+                          <span>{preset.label}</span>
+                        </button>
+                      ))}
                     </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 mb-3 text-xs">
+                      {(
+                        [
+                          { key: 'morning', label: 'Morning', active: m.morning },
+                          { key: 'afternoon', label: 'Afternoon', active: m.afternoon },
+                          { key: 'night', label: 'Night', active: m.night },
+                        ] as const
+                      ).map((slot) => (
+                        <button
+                          key={slot.key}
+                          type="button"
+                          aria-pressed={slot.active}
+                          onClick={() => updateMedicine(m.id, slot.key, !slot.active)}
+                          className={clsx(
+                            'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all inline-flex items-center gap-1.5 cursor-pointer',
+                            slot.active
+                              ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white shadow-2xs ring-2 ring-[var(--green-900)]/15'
+                              : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                          )}
+                        >
+                          {slot.active && <Check size={12} />}
+                          <span>{slot.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Food Relation (Oral) OR Administration Route (Injection) & Days */}
+                  <div className="flex items-center justify-between gap-3 flex-wrap text-xs pt-2.5 border-t border-[var(--line-soft)]">
+                    {isInjection ? (
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <label htmlFor={`route-${m.id}`} className="text-[var(--text-muted)] font-medium">
+                          Route:
+                        </label>
+                        <select
+                          id={`route-${m.id}`}
+                          value={currentRoute || 'IV / IM'}
+                          onChange={(e) => setInjectionRoute(m.id, e.target.value)}
+                          className="h-9 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] px-2.5 text-xs font-semibold text-[var(--green-900)]"
+                        >
+                          {INJECTION_ROUTES.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ) : (
+                      <div className="flex gap-2 flex-wrap">
+                        {(['before_food', 'after_food'] as const).map((r) => {
+                          const isSelected = m.relation === r;
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              aria-pressed={isSelected}
+                              onClick={() => updateMedicine(m.id, 'relation', r)}
+                              className={clsx(
+                                'px-3 py-1.5 min-h-[38px] rounded-[var(--r-pill)] text-xs font-semibold border transition-all cursor-pointer',
+                                isSelected
+                                  ? 'bg-[var(--sage-100)] border-[var(--green-700)] text-[var(--green-900)] ring-1 ring-[var(--green-700)]'
+                                  : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                              )}
+                            >
+                              {r === 'before_food' ? 'Before Food' : 'After Food'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     <div className="flex items-center gap-3">
                       <div className="flex items-center gap-1.5">
@@ -1901,12 +2090,14 @@ function PrescribeContent() {
                         />
                       </div>
                       <div className="text-[var(--text-muted)]">
-                        Suggested Qty: <strong className="text-[var(--text-strong)]">{m.qty}</strong> {m.type === 'syrup' ? 'bottle' : 'units'}
+                        Qty: <strong className="text-[var(--text-strong)]">{m.qty}</strong>{' '}
+                        {unitLabel.replace(/^1\s+/i, '').toLowerCase()}
                       </div>
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>

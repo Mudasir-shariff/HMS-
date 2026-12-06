@@ -28,7 +28,7 @@ const FIXED_ACCOUNTS: InternalFixedAccount[] = [
     id: SINGLE_LOGIN_IDS.DOCTOR,
     username: 'Doctor@RK',
     password: process.env.HMS_DOCTOR_PASSWORD || 'RK@1243',
-    fullName: 'Dr. Pruthveesh .R',
+    fullName: 'Dr. Pruthvesh R.',
     role: 'doctor',
     doctorId: SINGLE_LOGIN_IDS.DOCTOR,
     specialization: 'Trauma & Joint Replacement Surgeon',

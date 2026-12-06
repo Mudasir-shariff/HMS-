@@ -35,47 +35,16 @@ export default function DoctorPage() {
   const [tab, setTab] = useState<Tab>('queue');
   const [search, setSearch] = useState('');
 
-  // If logged in as Doctor@RK (unified doctor login), allow seeing all queues by default if multiple doctor records exist;
-  // otherwise filter to assigned doctor ID. If admin, allow switching doctor view.
-  const isDoctor = user?.role === 'doctor';
-  const isSharedDoctor =
-    isDoctor && (user?.id === SINGLE_LOGIN_IDS.DOCTOR || user?.email?.toLowerCase() === 'doctor@rk');
-  const [selectedDoctorId, setSelectedDoctorId] = useState<string>(
-    isSharedDoctor ? 'all' : user?.doctorId || user?.id || doctors[0]?.id || ''
-  );
-
-  const activeDoctorId = isSharedDoctor
-    ? selectedDoctorId
-    : isDoctor
-    ? user?.doctorId || user?.id
-    : selectedDoctorId;
-  const currentDoctorObj =
-    activeDoctorId === 'all'
-      ? undefined
-      : doctors.find(
-          (d) =>
-            d.id === activeDoctorId ||
-            d.user_id === activeDoctorId ||
-            (user?.id && (d.id === user.id || d.user_id === user.id)) ||
-            (user?.email && d.user?.email === user.email)
-        );
-
+  const canonicalDoctor = doctors[0];
+  const rawDocName = canonicalDoctor?.user?.full_name || canonicalDoctor?.full_name || user?.fullName;
   const currentDoctor = {
-    full_name: currentDoctorObj?.user?.full_name || currentDoctorObj?.full_name || user?.fullName || 'Dr. Pruthveesh .R',
-    specialization: currentDoctorObj?.specialization || user?.specialization || 'Trauma & Joint Replacement Surgeon',
-    consultation_room: currentDoctorObj?.consultation_room || user?.consultationRoom || 'OPD Room 1',
+    full_name:
+      !rawDocName || rawDocName === 'Doctor RK' || rawDocName === 'Dr. Pruthveesh .R'
+        ? 'Dr. Pruthvesh R.'
+        : rawDocName,
+    specialization: canonicalDoctor?.specialization || user?.specialization || 'Trauma & Joint Replacement Surgeon',
+    consultation_room: canonicalDoctor?.consultation_room || user?.consultationRoom || 'OPD Room 1',
   };
-
-  // Collect all valid IDs belonging to this doctor (UUID unification)
-  const doctorIdSet = useMemo(() => {
-    const set = new Set<string>();
-    if (activeDoctorId && activeDoctorId !== 'all') set.add(activeDoctorId);
-    if (user?.id) set.add(user.id);
-    if (user?.doctorId) set.add(user.doctorId);
-    if (currentDoctorObj?.id) set.add(currentDoctorObj.id);
-    if (currentDoctorObj?.user_id) set.add(currentDoctorObj.user_id);
-    return set;
-  }, [activeDoctorId, user, currentDoctorObj]);
 
   // Memoized O(1) patient map and single-pass visit enrichment
   const { waitingQueue, completedQueue } = useMemo(() => {
@@ -92,12 +61,8 @@ export default function DoctorPage() {
     // 3. Precompute prescribed visit IDs to guarantee zero ghost patients in waiting queue
     const prescribedVisitIds = new Set(prescriptions.map((rx) => rx.visit_id).filter(Boolean));
 
-    // 4. Filter visits belonging to doctor
-    const doctorVisits = visits.filter((v) => {
-      if (isSharedDoctor && activeDoctorId === 'all') return true;
-      if (!v.doctor_id) return isDoctor && doctors.length <= 1;
-      return doctorIdSet.has(v.doctor_id);
-    });
+    // 4. Single-doctor hospital mode: all OPD visits route to Dr. Pruthvesh R.
+    const doctorVisits = visits;
 
     const waiting: any[] = [];
     const completed: any[] = [];
@@ -145,13 +110,13 @@ export default function DoctorPage() {
     completed.sort((a, b) => a.token_number - b.token_number);
 
     return { waitingQueue: waiting, completedQueue: completed };
-  }, [visits, patients, prescriptions, doctorIdSet, isDoctor, isSharedDoctor, activeDoctorId, doctors.length]);
+  }, [visits, patients, prescriptions]);
 
   // When doctor calls a new patient, auto-complete any previous in_consultation visit
   const handleStartConsultation = async (targetVisit: any) => {
-    const resolvedDocId = targetVisit.doctor_id || (activeDoctorId === 'all' ? user?.doctorId || user?.id || doctors[0]?.id || '' : activeDoctorId);
+    const resolvedDocId = SINGLE_LOGIN_IDS.DOCTOR;
     const prevInConsultation = visits.filter(
-      (v) => (isSharedDoctor || v.doctor_id === resolvedDocId || !v.doctor_id) && v.id !== targetVisit.id && v.status === 'in_consultation'
+      (v) => v.id !== targetVisit.id && v.status === 'in_consultation'
     );
 
     if (prevInConsultation.length > 0) {
@@ -214,25 +179,6 @@ export default function DoctorPage() {
             <span>{currentDoctor.consultation_room}</span>
           </p>
         </div>
-
-        {/* If Admin or Unified Doctor with multiple doctor profiles, show doctor selector */}
-        {(user?.role === 'admin' || (isSharedDoctor && doctors.length > 1)) && (
-          <div className="flex items-center gap-2 bg-white rounded-[var(--r-control)] p-1.5 border border-[var(--line-soft)] shadow-xs">
-            <span className="text-xs text-[var(--text-muted)] px-2">Viewing Doctor:</span>
-            <select
-              value={activeDoctorId}
-              onChange={(e) => setSelectedDoctorId(e.target.value)}
-              className="text-base sm:text-xs font-medium text-[var(--text-strong)] bg-transparent focus:outline-none pr-3 min-h-[38px] sm:min-h-0"
-            >
-              {isSharedDoctor && <option value="all">All Hospital Queues</option>}
-              {doctors.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.full_name} ({d.specialization})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
       </div>
 
       {/* Pill Tab Switcher */}
@@ -435,7 +381,9 @@ export default function DoctorPage() {
                         <Link
                           href={`/doctor/prescribe?visitId=${p.id}&patientId=${p.patient_id}&token=${p.token_number}&name=${encodeURIComponent(
                             p.patientName
-                          )}&uhid=${p.patientUhid}&age=${p.patientAge}&doctorId=${p.doctor_id || (activeDoctorId === 'all' ? user?.doctorId || user?.id || '' : activeDoctorId)}`}
+                          )}&uhid=${p.patientUhid}&age=${p.patientAge}&gender=${encodeURIComponent(
+                            p.patientGender || ''
+                          )}&doctorId=${p.doctor_id || SINGLE_LOGIN_IDS.DOCTOR}`}
                           className="w-full sm:w-auto"
                         >
                           <Button size="sm" variant="secondary" className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[38px] font-semibold" icon={<FileText size={13} />}>

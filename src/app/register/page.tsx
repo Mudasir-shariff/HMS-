@@ -18,9 +18,8 @@ import { recordAuditLog } from '@/lib/audit/logger';
 import type { UserRole } from '@/lib/types/database';
 
 const ROLES = [
-  { value: 'admin', label: 'Super Admin', desc: 'Hospital administration, staff accounts, system settings' },
-  { value: 'doctor', label: 'Consultant Doctor', desc: 'Patient consultation queue, clinical notes, prescriptions' },
   { value: 'receptionist', label: 'Receptionist', desc: 'Patient OPD registration, token queue, bed admissions' },
+  { value: 'admin', label: 'Super Admin', desc: 'Hospital administration, staff accounts, system settings' },
 ];
 
 const SPECIALIZATIONS = [
@@ -69,7 +68,7 @@ export default function RegisterPage() {
     email: '',
     password: '',
     confirmPassword: '',
-    role: 'doctor',
+    role: 'receptionist',
     phone: '',
     specialization: 'General Medicine',
     consultationRoom: 'OPD Room 101',

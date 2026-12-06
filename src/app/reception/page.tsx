@@ -23,6 +23,7 @@ import {
   Copy,
   FileText,
   RefreshCw,
+  FileSpreadsheet,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Card, CardHeader, Button, StatusPill, SearchInput, Avatar, EmptyState, Dialog, useToast } from '@/components/ui';
@@ -45,6 +46,7 @@ import {
   generateWhatsAppUrl,
 } from '@/lib/utils/whatsapp';
 import { formatPhoneDisplay, cleanIndianPhone } from '@/lib/utils/validation';
+import { downloadPatientsExcel } from '@/lib/utils/excel-export';
 import { recordAuditLog } from '@/lib/audit/logger';
 import { useAuth } from '@/lib/auth/context';
 import type { Visit, FollowUpReminder } from '@/lib/types/database';
@@ -722,6 +724,26 @@ export default function ReceptionPage() {
               </>
             ) : (
               <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<FileSpreadsheet size={14} />}
+                  disabled={patients.length === 0}
+                  onClick={() => {
+                    const { patientCount, filename } = downloadPatientsExcel(patients, visits, doctors);
+                    recordAuditLog({
+                      action: 'EXPORT_PATIENTS_EXCEL',
+                      entity_type: 'patient',
+                      user_id: user?.id,
+                      user_name: user?.fullName || 'Reception Desk',
+                      user_role: user?.role || 'receptionist',
+                      details: `Exported ${patientCount} patients to ${filename}`,
+                    });
+                    toast.success(`Exported ${patientCount} patients to Excel (${filename})`);
+                  }}
+                >
+                  Export Excel
+                </Button>
                 <Link href="/ip">
                   <Button variant="secondary" size="sm" icon={<BedDouble size={14} />}>
                     IP Admissions
