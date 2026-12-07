@@ -245,7 +245,7 @@ body {
 @media print {
   @page {
     size: auto;
-    margin: 8mm;
+    margin: 5mm;
   }
 
   html, body {
@@ -328,11 +328,12 @@ body {
 
   /* ── Format 1: A4 Full Sheet (Laser & Inkjet Desktop Printers) ── */
   .paper-a4 {
+    box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
     min-height: 277mm !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 5mm 6mm !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: space-between !important;
@@ -343,11 +344,12 @@ body {
 
   /* ── Format 2: A5 Pad / Half Sheet (OPD Doctor Prescription Pad) ── */
   .paper-a5 {
+    box-sizing: border-box !important;
     width: 100% !important;
     max-width: 100% !important;
     min-height: 194mm !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 4mm 5mm !important;
     display: flex !important;
     flex-direction: column !important;
     justify-content: space-between !important;

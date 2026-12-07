@@ -27,6 +27,8 @@ export interface PdfRenderOptions {
   hospitalSubtitle?: string;
   hospitalAddress?: string;
   hospitalPhone?: string;
+  tokenNumber?: string | number;
+  autoPrint?: boolean;
 }
 
 export function renderPrescriptionPrintHtml(
@@ -57,17 +59,62 @@ export function renderPrescriptionPrintHtml(
     : [];
   const allergyText = formatAllergySummary(allergyStatus, allergies);
 
+  const rawNotes = rx.notes || '';
+  const hasAvoidStamp = rawNotes.includes('AVOID: 1. LIFTING');
+  const hasNoMassageStamp = rawNotes.includes('NO MASSAGE');
+  const hasAllergyStamp = rawNotes.includes('IF ALLERGY:');
+  const activeStampCount = (hasAvoidStamp ? 1 : 0) + (hasNoMassageStamp ? 1 : 0) + (hasAllergyStamp ? 1 : 0);
+
+  const cleanAdviceLines = rawNotes
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith('AVOID: 1. LIFTING') &&
+        !line.startsWith('RESTRICTIONS: NO MASSAGE') &&
+        !line.startsWith('IF ALLERGY: STOP MEDICINES')
+    );
+
+  const restrictionLines = (rx.activity_restrictions || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const labTests = Array.isArray(rx.lab_tests) ? rx.lab_tests.map((l) => l.test_name).filter(Boolean) : [];
   const dateObj = new Date(rx.finalised_at || rx.created_at || Date.now());
-  const dateStr = dateObj.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-  const timeStr = dateObj.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const dateStr = dateObj.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+  const timeStr = dateObj.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  });
+
+  let followUpDisplay = '';
+  if (rx.follow_up_date) {
+    const fDate = new Date(rx.follow_up_date);
+    if (!Number.isNaN(fDate.getTime())) {
+      followUpDisplay = fDate.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      });
+    }
+  }
 
   const pageCss =
     paper === 'thermal'
-      ? '@page { size: 80mm auto; margin: 3mm; } body { max-width: 74mm; margin: 0 auto; font-size: 9pt; } .rx-shell { display: block; }'
+      ? '@page { size: 80mm auto; margin: 2mm; } body { max-width: 74mm; margin: 0 auto; font-size: 9pt; } .rx-shell { display: block; padding: 3mm; box-sizing: border-box; }'
       : paper === 'A5'
-      ? '@page { size: A5 portrait; margin: 6mm; } body { max-width: 136mm; margin: 0 auto; font-size: 9.5pt; } .rx-shell { min-height: 194mm; display: flex; flex-direction: column; justify-content: space-between; }'
-      : '@page { size: A4 portrait; margin: 8mm; } body { max-width: 194mm; margin: 0 auto; font-size: 10pt; } .rx-shell { min-height: 277mm; display: flex; flex-direction: column; justify-content: space-between; }';
+      ? '@page { size: A5 portrait; margin: 4mm; } body { max-width: 148mm; margin: 0 auto; font-size: 9pt; } .rx-shell { box-sizing: border-box; min-height: 194mm; padding: 4mm 5mm; display: flex; flex-direction: column; justify-content: space-between; }'
+      : '@page { size: A4 portrait; margin: 5mm; } body { max-width: 210mm; margin: 0 auto; font-size: 10pt; } .rx-shell { box-sizing: border-box; min-height: 277mm; padding: 5mm 6mm; display: flex; flex-direction: column; justify-content: space-between; }';
 
   const statusBadge =
     rx.status === 'cancelled'
@@ -97,25 +144,45 @@ export function renderPrescriptionPrintHtml(
           .join('')
       : '';
 
+  const stampGridHtml =
+    activeStampCount > 0
+      ? `<div class="stamp-grid" style="grid-template-columns: repeat(${Math.min(activeStampCount, 3)}, minmax(0, 1fr));">
+          ${hasAvoidStamp ? '<div class="stamp-box"><div class="stamp-title">AVOID</div><div class="stamp-text">1. LIFTING · 2. BENDING · 3. ROAD TRAVEL · 4. PROLONGED SITTINGS</div></div>' : ''}
+          ${hasNoMassageStamp ? '<div class="stamp-box"><div class="stamp-text" style="padding-top:4px;">&#9758; NO MASSAGE · &#9758; NO OINTMENT · &#9758; NO HOT WATER</div></div>' : ''}
+          ${hasAllergyStamp ? '<div class="stamp-box stamp-alert"><div class="stamp-title">IF ALLERGY</div><div class="stamp-text">STOP MEDICINES · SEEK MEDICAL ATTENTION · STAT TAB AVIL</div></div>' : ''}
+        </div>`
+      : '';
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <title>Prescription ${esc(rx.rx_number || rx.id)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@700&display=swap" rel="stylesheet" />
   <style>
     ${pageCss}
     * { box-sizing: border-box; }
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; line-height: 1.4; padding: 8px; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; line-height: 1.4; padding: 8px; margin: 0 auto; background: #ffffff; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 2px solid #0f5132; padding-bottom: 10px; }
+    .header-brand { display: flex; align-items: flex-start; gap: ${paper === 'thermal' ? '8px' : '12px'}; min-width: 0; }
+    .rk-logo { font-family: 'Roboto', sans-serif; font-weight: 700; font-size: ${paper === 'thermal' ? '22px' : paper === 'A5' ? '34px' : '42px'}; line-height: 1; letter-spacing: -0.03em; color: #DC2626 !important; border: none !important; outline: none !important; background: transparent !important; padding: 0; margin: 0; flex-shrink: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     .clinic-name { font-size: 18px; font-weight: 800; color: #0f5132; margin: 0; text-transform: uppercase; }
     .clinic-sub { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: #334155; text-transform: uppercase; margin: 2px 0 0; }
     .muted { color: #475569; font-size: 11px; }
-    .doc-box { text-align: right; }
+    .doc-box { text-align: right; flex-shrink: 0; }
     .doc-name { font-size: 14px; font-weight: 700; margin: 0; }
     .patient-grid { margin-top: 10px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; padding: 8px 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 12px; font-size: 11.5px; }
     .allergy-strip { margin-top: 8px; padding: 6px 10px; border-radius: 4px; font-size: 11px; border: 1px solid ${allergyStatus === 'documented' ? '#fca5a5' : '#cbd5e1'}; background: ${allergyStatus === 'documented' ? '#fef2f2' : '#f8fafc'}; color: ${allergyStatus === 'documented' ? '#991b1b' : '#334155'}; }
     .section { margin-top: 10px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; page-break-inside: avoid; break-inside: avoid; }
+    .box-section { margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 10px; font-size: 11.5px; page-break-inside: avoid; break-inside: avoid; }
     .label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #475569; margin-bottom: 3px; }
+    .stamp-grid { display: grid; gap: 8px; margin-top: 6px; }
+    .stamp-box { border: 2px solid #1e1b4b; border-radius: 4px; padding: 7px 9px; background: rgba(238, 242, 255, 0.25); color: #1e1b4b; }
+    .stamp-alert { border-color: #991b1b; background: rgba(254, 242, 242, 0.35); color: #7f1d1d; }
+    .stamp-title { font-weight: 800; text-decoration: underline; text-transform: uppercase; font-size: 10.5px; margin-bottom: 2px; }
+    .stamp-text { font-size: 10px; font-weight: 700; line-height: 1.35; }
     table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 11px; }
     thead { display: table-header-group; }
     th { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; font-size: 10px; text-transform: uppercase; color: #334155; }
@@ -124,13 +191,13 @@ export function renderPrescriptionPrintHtml(
     tr.med-row { page-break-inside: avoid; break-inside: avoid; }
     .med-name { font-weight: 700; color: #0f172a; }
     .med-meta { font-size: 10px; color: #64748b; margin-top: 2px; }
-    .footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; page-break-inside: avoid; break-inside: avoid; }
+    .footer { margin-top: auto; padding-top: 12px; border-top: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; page-break-inside: avoid; break-inside: avoid; }
     .sig-line { border-top: 1px solid #64748b; padding-top: 4px; min-width: 200px; text-align: right; }
     .badge { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 10px; font-weight: 700; margin-left: 6px; }
     .badge-danger { background: #fee2e2; color: #991b1b; }
     .badge-warn { background: #fef3c7; color: #92400e; }
     .badge-muted { background: #e2e8f0; color: #334155; }
-    .no-print { margin-bottom: 12px; display: flex; justify-content: flex-end; gap: 8px; }
+    .no-print { margin: 10px auto 12px; max-width: 210mm; padding: 0 6mm; display: flex; justify-content: flex-end; gap: 8px; }
     @media print { .no-print { display: none !important; } body { padding: 0; } }
   </style>
 </head>
@@ -142,11 +209,14 @@ export function renderPrescriptionPrintHtml(
   <div class="rx-shell">
   <div class="rx-body">
   <div class="header">
-    <div>
-      <h1 class="clinic-name">${esc(options.hospitalName || 'RADHAKRISHNA HOSPITAL')}</h1>
-      <p class="clinic-sub">${esc(options.hospitalSubtitle || 'MULTISPECIALITY CARE')}</p>
-      ${options.hospitalAddress ? `<div class="muted">${esc(options.hospitalAddress)}</div>` : ''}
-      ${options.hospitalPhone ? `<div class="muted">Ph: ${esc(options.hospitalPhone)}</div>` : ''}
+    <div class="header-brand">
+      <span class="rk-logo" aria-label="RK Logo">RK</span>
+      <div>
+        <h1 class="clinic-name">${esc(options.hospitalName || 'RADHAKRISHNA HOSPITAL')}</h1>
+        <p class="clinic-sub">${esc(options.hospitalSubtitle || 'MULTISPECIALITY CARE')}</p>
+        ${options.hospitalAddress ? `<div class="muted">${esc(options.hospitalAddress)}</div>` : ''}
+        ${options.hospitalPhone ? `<div class="muted">Ph: ${esc(options.hospitalPhone)}</div>` : ''}
+      </div>
     </div>
     <div class="doc-box">
       <p class="doc-name">${esc(docSnap.fullName || 'Dr. Pruthvesh R.')} ${statusBadge}</p>
@@ -162,8 +232,8 @@ export function renderPrescriptionPrintHtml(
     <div><span class="muted">Age / Sex:</span> <strong>${esc(patSnap.age ?? '')}${patSnap.age ? ' Y' : ''}${patSnap.gender ? ` / ${esc(patSnap.gender)}` : ''}</strong></div>
     <div style="text-align:right;"><span class="muted">UHID:</span> <strong>${esc(patSnap.uhid || '')}</strong></div>
     <div><span class="muted">Mobile:</span> ${esc(patSnap.phone || '—')}</div>
-    <div><span class="muted">Date:</span> ${esc(dateStr)} · ${esc(timeStr)}</div>
-    <div style="text-align:right;"><span class="muted">Status:</span> <strong>${esc((rx.status || 'finalised').toUpperCase())}</strong></div>
+    <div>${options.tokenNumber ? `<span class="muted">Token No.:</span> <strong>#${esc(String(options.tokenNumber).padStart(2, '0'))}</strong>` : rx.uaid ? `<span class="muted">IP UAID:</span> <strong>${esc(rx.uaid)}</strong>` : ''}</div>
+    <div style="text-align:right;">${esc(dateStr)} · ${esc(timeStr)}</div>
   </div>
 
   ${allergyStatus !== 'not_recorded' ? `<div class="allergy-strip"><strong>Allergy Status:</strong> ${esc(allergyText)}</div>` : ''}
@@ -192,16 +262,24 @@ export function renderPrescriptionPrintHtml(
     </table>
   </div>` : ''}
 
-  ${labTests.length > 0 ? `<div class="section"><div class="label">Investigations Recommended</div><div>${labTests.map((t, i) => `${i + 1}. ${esc(t)}`).join(' &nbsp;·&nbsp; ')}</div></div>` : ''}
-  ${rx.notes?.trim() ? `<div class="section"><div class="label">Advice &amp; Precautions</div><div style="white-space:pre-line;">${esc(rx.notes)}</div></div>` : ''}
-  ${rx.follow_up_date || rx.follow_up_instructions?.trim() ? `<div class="section"><div class="label">Follow-Up</div><div>${rx.follow_up_date ? `<strong>${esc(new Date(rx.follow_up_date).toLocaleDateString('en-IN', { day: '2-digit', month: 'long', year: 'numeric' }))}</strong>` : ''}${rx.follow_up_instructions?.trim() ? ` — ${esc(rx.follow_up_instructions)}` : ''}</div></div>` : ''}
-  ${rx.additional_note?.trim() ? `<div class="section"><div class="label">Additional Note</div><div>${esc(rx.additional_note)}</div></div>` : ''}
-  ${rx.amendment_reason?.trim() ? `<div class="section"><div class="label">Amendment Reason</div><div>${esc(rx.amendment_reason)}</div></div>` : ''}
-  ${rx.cancelled_reason?.trim() ? `<div class="section"><div class="label">Cancellation Reason</div><div>${esc(rx.cancelled_reason)}</div></div>` : ''}
+  ${labTests.length > 0 ? `<div class="box-section"><div class="label">Investigations Recommended</div><div>${labTests.map((t, i) => `${i + 1}. ${esc(t)}`).join(' &nbsp;·&nbsp; ')}</div></div>` : ''}
+  ${
+    cleanAdviceLines.length > 0 || restrictionLines.length > 0 || activeStampCount > 0
+      ? `<div class="box-section">
+          ${cleanAdviceLines.length > 0 ? `<div class="label">Clinical Advice</div><div>${cleanAdviceLines.map((l, i) => `<div>${i + 1}. ${esc(l)}</div>`).join('')}</div>` : ''}
+          ${restrictionLines.length > 0 ? `<div class="label" style="margin-top:${cleanAdviceLines.length > 0 ? '6px' : '0'};">Activity Restrictions</div><div>${restrictionLines.map((l) => `<div>• ${esc(l)}</div>`).join('')}</div>` : ''}
+          ${stampGridHtml}
+        </div>`
+      : ''
+  }
+  ${followUpDisplay || rx.follow_up_instructions?.trim() ? `<div class="box-section"><span class="label" style="margin-right:6px;">Follow-Up:</span>${followUpDisplay ? `<strong>${esc(followUpDisplay)}</strong>` : ''}${rx.follow_up_instructions?.trim() ? ` — ${esc(rx.follow_up_instructions)}` : ''}</div>` : ''}
+  ${rx.additional_note?.trim() ? `<div class="box-section"><span class="label" style="margin-right:6px;">Note:</span>${esc(rx.additional_note)}</div>` : ''}
+  ${rx.amendment_reason?.trim() ? `<div class="box-section" style="background:#fffbeb;border-color:#fcd34d;color:#78350f;"><strong>Amendment Note:</strong> ${esc(rx.amendment_reason)}</div>` : ''}
+  ${rx.cancelled_reason?.trim() ? `<div class="box-section" style="background:#fef2f2;border-color:#fca5a5;color:#7f1d1d;"><strong>Cancellation Reason:</strong> ${esc(rx.cancelled_reason)}</div>` : ''}
 
   </div>
   <div class="footer">
-    <div class="muted">Please follow the doctor&apos;s instructions. Consult the hospital if symptoms worsen.</div>
+    <div class="muted">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</div>
     <div class="sig-line">
       <div style="height:28px;"></div>
       <div class="muted">Doctor&apos;s Signature / Seal</div>
@@ -210,6 +288,7 @@ export function renderPrescriptionPrintHtml(
     </div>
   </div>
   </div>
+  ${options.autoPrint ? `<script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 250); });</script>` : ''}
 </body>
 </html>`;
 }

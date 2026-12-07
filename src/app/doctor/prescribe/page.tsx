@@ -257,8 +257,8 @@ function PrescribeContent() {
   // UI & Navigation State
   const [mode, setMode] = useState<'edit' | 'preview'>(() =>
     existingRx?.status === 'finalised' ||
-    existingRx?.status === 'amended' ||
-    existingRx?.status === 'cancelled'
+      existingRx?.status === 'amended' ||
+      existingRx?.status === 'cancelled'
       ? 'preview'
       : 'edit'
   );
@@ -266,8 +266,8 @@ function PrescribeContent() {
     settings?.prescription_paper_size === 'thermal_80mm'
       ? 'thermal'
       : settings?.prescription_paper_size === 'A5'
-      ? 'A5'
-      : 'A4'
+        ? 'A5'
+        : 'A4'
   );
   const [isDirty, setIsDirty] = useState(false);
   const [localDraftSavedAt, setLocalDraftSavedAt] = useState<string | null>(null);
@@ -630,7 +630,7 @@ function PrescribeContent() {
           reaction: a.reaction,
           severity: a.severity,
         }))
-      ).catch(() => {});
+      ).catch(() => { });
     }
   }
 
@@ -674,9 +674,9 @@ function PrescribeContent() {
       const res =
         isAmending && rxId
           ? await lifecyclePrescriptionApi(rxId, 'amend', {
-              reason: amendmentReason,
-              payload,
-            })
+            reason: amendmentReason,
+            payload,
+          })
           : await savePrescriptionApi(payload);
 
       const savedRx = res.prescription;
@@ -718,8 +718,8 @@ function PrescribeContent() {
         finalStatus === 'draft'
           ? 'Draft saved on server.'
           : finalStatus === 'amended'
-          ? `Amended prescription ${finalNumber || ''} saved.`
-          : `Prescription ${finalNumber || ''} finalised.`
+            ? `Amended prescription ${finalNumber || ''} saved.`
+            : `Prescription ${finalNumber || ''} finalised.`
       );
 
       if (options?.openPreview) setMode('preview');
@@ -783,20 +783,20 @@ function PrescribeContent() {
         diagnosis.trim() ? `Diagnosis: ${diagnosis}` : '',
         items.length > 0
           ? `\nMedications:\n` +
-            items
-              .map((it, idx) => {
-                const row = formatStructuredMedicationRow(it);
-                return `${idx + 1}. ${row.medicineAndStrength} — ${row.prescribedDose} · ${row.frequencyAndTiming} · ${row.routeAndInstructions} · ${row.duration}`;
-              })
-              .join('\n')
+          items
+            .map((it, idx) => {
+              const row = formatStructuredMedicationRow(it);
+              return `${idx + 1}. ${row.medicineAndStrength} — ${row.prescribedDose} · ${row.frequencyAndTiming} · ${row.routeAndInstructions} · ${row.duration}`;
+            })
+            .join('\n')
           : '',
         advice.trim() ? `\nAdvice: ${advice}` : '',
         followUpDate
           ? `\nFollow-up: ${new Date(followUpDate).toLocaleDateString('en-IN', {
-              day: '2-digit',
-              month: 'short',
-              year: 'numeric',
-            })}`
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })}`
           : '',
       ]
         .filter(Boolean)
@@ -818,8 +818,8 @@ function PrescribeContent() {
                     rxStatus === 'finalised' || rxStatus === 'amended'
                       ? 'bg-emerald-100 text-emerald-900'
                       : rxStatus === 'cancelled'
-                      ? 'bg-red-100 text-red-900'
-                      : 'bg-amber-100 text-amber-900'
+                        ? 'bg-red-100 text-red-900'
+                        : 'bg-amber-100 text-amber-900'
                   )}
                 >
                   {rxStatus}
@@ -854,11 +854,13 @@ function PrescribeContent() {
 
                 {rxNumber && (
                   <a
-                    href={`/api/prescriptions/${encodeURIComponent(rxId)}/pdf?paper=${paperSize}&download=1`}
+                    href={`/api/prescriptions/${encodeURIComponent(rxId)}/pdf?paper=${paperSize}&print=1`}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 min-h-[36px] h-9 px-3 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-xs font-semibold text-[var(--text-strong)] hover:bg-[var(--bg-tile)]"
                   >
                     <Download size={13} />
-                    <span>PDF</span>
+                    <span>PDF Sheet</span>
                   </a>
                 )}
 
@@ -1048,8 +1050,8 @@ function PrescribeContent() {
                 {token
                   ? `Token #${String(token).padStart(2, '0')}`
                   : uaid
-                  ? `IP Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
-                  : 'New Prescription'}
+                    ? `IP Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
+                    : 'New Prescription'}
               </h1>
               {localDraftSavedAt ? (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">

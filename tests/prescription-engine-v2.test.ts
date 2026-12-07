@@ -361,6 +361,8 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(html).toContain('<thead>');
     expect(html).toContain('display: table-header-group');
     expect(html).toContain('min-height: 277mm');
+    expect(html).toContain('class="rk-logo"');
+    expect(html).toContain('color: #DC2626 !important; border: none !important;');
     expect(html).toContain('Morning &amp; Night · After food');
     expect(html).not.toContain('1-0-1');
     expect(html).not.toContain('opti-x');

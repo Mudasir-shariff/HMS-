@@ -32,11 +32,13 @@ export function PrescriptionDocument({
     day: '2-digit',
     month: 'long',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   });
   const timeStr = dateObj.toLocaleTimeString('en-IN', {
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
+    timeZone: 'Asia/Kolkata',
   });
 
   const rows = data.items.map(formatStructuredMedicationRow);
@@ -70,6 +72,7 @@ export function PrescriptionDocument({
         day: '2-digit',
         month: 'long',
         year: 'numeric',
+        timeZone: 'Asia/Kolkata',
       });
     }
   }
@@ -78,8 +81,8 @@ export function PrescriptionDocument({
     paperSize === 'thermal'
       ? '@page { size: 80mm auto; margin: 2mm; }'
       : paperSize === 'A5'
-      ? '@page { size: A5 portrait; margin: 6mm; }'
-      : '@page { size: A4 portrait; margin: 8mm; }';
+      ? '@page { size: A5 portrait; margin: 4mm; }'
+      : '@page { size: A4 portrait; margin: 5mm; }';
 
   const activeStampCount =
     (data.stampAvoid ? 1 : 0) +
@@ -92,16 +95,35 @@ export function PrescriptionDocument({
         id="printable-prescription"
         className="paper-thermal max-w-[76mm] p-3 text-black font-sans text-xs leading-tight mx-auto bg-white shadow-md border border-gray-300"
       >
-        <style>{`@media print { ${pageCss} }`}</style>
+        <style>{`@media print { ${pageCss} .rk-logo-mark { color: #DC2626 !important; border: none !important; background: transparent !important; } }`}</style>
 
-        <div className="text-center pb-2 border-b border-dashed border-black space-y-0.5">
-          <h1 className="font-bold text-sm uppercase">{hospitalName}</h1>
-          <p className="text-[9px] font-semibold uppercase tracking-wider">{hospitalHeader}</p>
-          {hospitalAddress && <p className="text-[8.5px] text-gray-700">{hospitalAddress}</p>}
-          {hospitalPhone && <p className="text-[8.5px] text-gray-700">Ph: {hospitalPhone}</p>}
-          <p className="text-[10px] font-bold uppercase pt-1 border-t border-dotted border-gray-400">
-            OPD PRESCRIPTION {data.status !== 'finalised' ? `(${data.status.toUpperCase()})` : ''}
-          </p>
+        <div className="pb-2 border-b border-dashed border-black space-y-1">
+          <div className="flex items-start justify-center gap-2">
+            <span
+              aria-label="RK Logo"
+              className="rk-logo-mark shrink-0 select-none border-0 bg-transparent p-0 text-[22px] font-bold leading-none tracking-[-0.03em] text-[#DC2626]"
+              style={{
+                fontFamily: 'var(--font-roboto), Roboto, sans-serif',
+                fontWeight: 700,
+                color: '#DC2626',
+                border: 'none',
+                background: 'transparent',
+              }}
+            >
+              RK
+            </span>
+            <div className="text-left min-w-0">
+              <h1 className="font-bold text-sm uppercase leading-tight">{hospitalName}</h1>
+              <p className="text-[9px] font-semibold uppercase tracking-wider">{hospitalHeader}</p>
+            </div>
+          </div>
+          <div className="text-center space-y-0.5">
+            {hospitalAddress && <p className="text-[8.5px] text-gray-700">{hospitalAddress}</p>}
+            {hospitalPhone && <p className="text-[8.5px] text-gray-700">Ph: {hospitalPhone}</p>}
+            <p className="text-[10px] font-bold uppercase pt-1 border-t border-dotted border-gray-400">
+              OPD PRESCRIPTION {data.status !== 'finalised' ? `(${data.status.toUpperCase()})` : ''}
+            </p>
+          </div>
         </div>
 
         <div className="py-1.5 border-b border-dashed border-black text-[10px] space-y-0.5 avoid-break">
@@ -200,24 +222,39 @@ export function PrescriptionDocument({
           : 'paper-a4 w-full max-w-[210mm] min-h-0 sm:min-h-[297mm] print:min-h-[277mm] p-3.5 sm:p-6 md:p-8 print:p-6 text-xs'
       }`}
     >
-      <style>{`@media print { ${pageCss} thead { display: table-header-group; } }`}</style>
+      <style>{`@media print { ${pageCss} thead { display: table-header-group; } .rk-logo-mark { color: #DC2626 !important; border: none !important; background: transparent !important; } }`}</style>
 
       <div>
-        {/* 1. Letterhead Header (No Logo, No opti-x) */}
+        {/* 1. Letterhead Header */}
         <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3 pb-3 border-b-2 border-[#0f5132]">
-          <div className="min-w-0">
-            <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0f5132] uppercase leading-tight">
-              {hospitalName}
-            </h1>
-            <p className="text-[11px] font-bold tracking-[0.16em] text-slate-700 uppercase mt-0.5">
-              {hospitalHeader}
-            </p>
-            {hospitalAddress && (
-              <p className="text-[11px] text-slate-600 mt-1 max-w-md leading-snug">{hospitalAddress}</p>
-            )}
-            {hospitalPhone && (
-              <p className="text-[11px] text-slate-700 font-medium mt-0.5">Ph: {hospitalPhone}</p>
-            )}
+          <div className="flex items-start gap-2.5 sm:gap-3.5 min-w-0">
+            <span
+              aria-label="RK Logo"
+              className="rk-logo-mark shrink-0 select-none border-0 bg-transparent p-0 text-[34px] sm:text-[42px] font-bold leading-none tracking-[-0.03em] text-[#DC2626]"
+              style={{
+                fontFamily: 'var(--font-roboto), Roboto, sans-serif',
+                fontWeight: 700,
+                color: '#DC2626',
+                border: 'none',
+                background: 'transparent',
+              }}
+            >
+              RK
+            </span>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0f5132] uppercase leading-tight">
+                {hospitalName}
+              </h1>
+              <p className="text-[11px] font-bold tracking-[0.16em] text-slate-700 uppercase mt-0.5">
+                {hospitalHeader}
+              </p>
+              {hospitalAddress && (
+                <p className="text-[11px] text-slate-600 mt-1 max-w-md leading-snug">{hospitalAddress}</p>
+              )}
+              {hospitalPhone && (
+                <p className="text-[11px] text-slate-700 font-medium mt-0.5">Ph: {hospitalPhone}</p>
+              )}
+            </div>
           </div>
 
           <div className="sm:text-right shrink-0">
