@@ -320,7 +320,7 @@ export function DynamicMedicationCard({
           </div>
         )}
 
-        {/* Prescribed Dose + Dose Unit */}
+        {/* Prescribed Dose + Dose Unit + 1-Click Quick Dose Pills */}
         <div>
           <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
             {cfg.doseLabel} {cfg.requiresPrescribedDose ? '*' : ''}
@@ -347,29 +347,85 @@ export function DynamicMedicationCard({
               ))}
             </select>
           </div>
+          {(() => {
+            const quickDoses =
+              item.dosageForm === 'tablet' || item.dosageForm === 'capsule'
+                ? ['0.5', '1', '2']
+                : item.dosageForm === 'syrup' || item.dosageForm === 'oral_suspension'
+                ? ['2.5', '5', '10', '15']
+                : item.dosageForm === 'eye_drops' ||
+                  item.dosageForm === 'ear_drops' ||
+                  item.dosageForm === 'nasal_drops' ||
+                  item.dosageForm === 'nasal_spray'
+                ? ['1', '2', '3']
+                : ['1', '2'];
+            return (
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {quickDoses.map((qd) => (
+                  <button
+                    key={qd}
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => patch({ prescribedDose: qd })}
+                    className={clsx(
+                      'px-2 py-0.5 rounded border text-[10.5px] font-semibold cursor-pointer transition-colors',
+                      item.prescribedDose === qd
+                        ? 'bg-[var(--sage-100)] border-[var(--green-700)] text-[var(--green-900)]'
+                        : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                    )}
+                  >
+                    {qd === '0.5' ? '½' : qd}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
-        {/* Administration Route (Explicit Single Route Required) */}
+        {/* Administration Route (1-Click Pills when <=4 options, Select fallback when >4) */}
         <div>
           <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
             Administration Route *
           </label>
-          <select
-            disabled={disabled}
-            value={item.route}
-            onChange={(e) => patch({ route: e.target.value })}
-            className={clsx(
-              'h-10 w-full rounded-[var(--r-control)] border px-2.5 text-xs font-semibold bg-white',
-              !item.route ? 'border-amber-400 bg-amber-50/40' : 'border-[var(--line-soft)]'
-            )}
-          >
-            <option value="">Select route...</option>
-            {availableRoutes.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
+          {availableRoutes.length <= 4 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {availableRoutes.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => patch({ route: r })}
+                  className={clsx(
+                    'px-2.5 py-2 rounded-[var(--r-control)] border text-[11px] font-semibold cursor-pointer transition-colors',
+                    item.route === r
+                      ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white'
+                      : !item.route
+                      ? 'bg-amber-50/50 border-amber-400 text-[var(--text-strong)] hover:border-[var(--green-600)]'
+                      : 'bg-white border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
+                  )}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <select
+              disabled={disabled}
+              value={item.route}
+              onChange={(e) => patch({ route: e.target.value })}
+              className={clsx(
+                'h-10 w-full rounded-[var(--r-control)] border px-2.5 text-xs font-semibold bg-white',
+                !item.route ? 'border-amber-400 bg-amber-50/40' : 'border-[var(--line-soft)]'
+              )}
+            >
+              <option value="">Select route...</option>
+              {availableRoutes.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Laterality (Eye / Ear Drops) */}
@@ -473,26 +529,28 @@ export function DynamicMedicationCard({
             </select>
           </div>
 
-          {/* Food Timing (Strictly Hidden/Disabled when Category Doesn't Support Food Timing) */}
+          {/* Food Timing (1-Click Pills, Strictly Hidden When Not Applicable) */}
           {cfg.supportsFoodTiming && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[11px] font-semibold text-[var(--text-muted)]">Food Timing:</span>
-              <select
-                disabled={disabled}
-                value={item.foodRelation}
-                onChange={(e) => patch({ foodRelation: e.target.value as StructuredFoodRelation })}
-                className={clsx(
-                  'h-9 rounded-[var(--r-control)] border px-2.5 text-xs font-semibold bg-white',
-                  !item.foodRelation ? 'border-amber-400 bg-amber-50/40' : 'border-[var(--line-soft)]'
-                )}
-              >
-                <option value="">Select food timing...</option>
-                {(item.allowedFoodRelations || cfg.allowedFoodRelations).map((fr) => (
-                  <option key={fr} value={fr}>
-                    {FOOD_LABELS[fr]}
-                  </option>
-                ))}
-              </select>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-semibold text-[var(--text-muted)]">Food:</span>
+              {(item.allowedFoodRelations || cfg.allowedFoodRelations).map((fr) => (
+                <button
+                  key={fr}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => patch({ foodRelation: fr })}
+                  className={clsx(
+                    'px-2.5 py-1 rounded-[var(--r-pill)] text-[11px] font-semibold border cursor-pointer transition-colors',
+                    item.foodRelation === fr
+                      ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+                      : !item.foodRelation
+                      ? 'bg-amber-50/50 border-amber-300 text-[var(--text-body)] hover:border-[var(--green-600)]'
+                      : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                  )}
+                >
+                  {FOOD_LABELS[fr]}
+                </button>
+              ))}
               {item.foodRelation === 'custom' && (
                 <input
                   type="text"
@@ -500,7 +558,7 @@ export function DynamicMedicationCard({
                   value={item.foodCustomInstruction || ''}
                   onChange={(e) => patch({ foodCustomInstruction: e.target.value })}
                   placeholder="Enter custom food timing..."
-                  className="h-9 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-xs w-48"
+                  className="h-8 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-xs w-44"
                 />
               )}
             </div>

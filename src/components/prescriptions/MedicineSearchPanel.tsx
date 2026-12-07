@@ -65,22 +65,66 @@ export function MedicineSearchPanel({
   }, [query, categoryFilter, strengthFilter, quickMode, favouriteDrugIds, frequentDrugIds, recentDrugIds]);
 
   function handleSelect(product: VerifiedMedicineProduct) {
+    const hadTextSearch = query.trim().length > 0;
     onSelectProduct(product);
     setQuery('');
-    setOpen(false);
+    if (hadTextSearch) {
+      setOpen(false);
+    }
     setHighlightedIdx(0);
     inputRef.current?.focus();
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
+      {/* Always-Visible Category Quick Tabs (1-Click Browse Tablets, Syrups, Injections, Inhalers, etc.) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setCategoryFilter('all');
+            setQuickMode('all');
+            setOpen(true);
+          }}
+          className={clsx(
+            'px-2.5 py-1.5 rounded-[var(--r-pill)] text-[11px] font-semibold border shrink-0 cursor-pointer transition-colors',
+            categoryFilter === 'all' && open
+              ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+              : 'bg-[var(--bg-tile)] text-[var(--text-strong)] border-[var(--line-soft)] hover:border-[var(--green-600)]'
+          )}
+        >
+          All ({VERIFIED_FORMULARY.length})
+        </button>
+        {DOSAGE_FORM_CATEGORIES.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setCategoryFilter(cat);
+              setQuickMode('all');
+              setOpen(true);
+            }}
+            className={clsx(
+              'px-2.5 py-1.5 rounded-[var(--r-pill)] text-[11px] font-semibold border shrink-0 cursor-pointer transition-colors',
+              categoryFilter === cat && open
+                ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+                : 'bg-white text-[var(--text-body)] border-[var(--line-soft)] hover:border-[var(--green-600)] hover:text-[var(--green-900)]'
+            )}
+          >
+            {CATEGORY_CONFIG[cat].label}
+          </button>
+        ))}
+      </div>
+
       {/* Quick Filter Strips: All / Favourites / Frequently Prescribed / Recent + Custom Button */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           {[
-            { id: 'all', label: `All Formulary (${VERIFIED_FORMULARY.length})`, icon: null },
+            { id: 'all', label: 'Verified List', icon: null },
             { id: 'favourites', label: `Favourites (${favouriteDrugIds.length})`, icon: <Star size={12} /> },
-            { id: 'frequent', label: 'Frequently Used', icon: <TrendingUp size={12} /> },
+            { id: 'frequent', label: 'Frequent', icon: <TrendingUp size={12} /> },
             { id: 'recent', label: 'Recent', icon: <Clock size={12} /> },
           ].map((m) => (
             <button
@@ -92,9 +136,9 @@ export function MedicineSearchPanel({
                 setOpen(true);
               }}
               className={clsx(
-                'px-2.5 py-1.5 rounded-[var(--r-pill)] text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors cursor-pointer',
+                'px-2.5 py-1 rounded-[var(--r-pill)] text-[11px] font-semibold border inline-flex items-center gap-1 transition-colors cursor-pointer',
                 quickMode === m.id
-                  ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+                  ? 'bg-[var(--sage-100)] text-[var(--green-900)] border-[var(--green-700)]'
                   : 'bg-white text-[var(--text-muted)] border-[var(--line-soft)] hover:text-[var(--text-strong)]'
               )}
             >
@@ -112,6 +156,7 @@ export function MedicineSearchPanel({
           disabled={disabled}
           onClick={() => {
             setCustomName(query);
+            if (categoryFilter !== 'all') setCustomForm(categoryFilter);
             setShowCustomModal(true);
           }}
         >
@@ -120,7 +165,7 @@ export function MedicineSearchPanel({
       </div>
 
       {/* Search Bar + Strength Filter */}
-      <div className="relative">
+      <div>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
@@ -195,38 +240,21 @@ export function MedicineSearchPanel({
           />
         </div>
 
-        {/* Dropdown Results */}
+        {/* Inline Expandable Results Picker (Never Overlaps Added Cards Below) */}
         {open && (
-          <div className="absolute top-full left-0 right-0 mt-1.5 z-40 bg-white rounded-[var(--r-tile)] shadow-[var(--shadow-float)] border border-[var(--line-soft)] overflow-hidden">
-            {/* Dosage Form Filter Chips */}
-            <div className="p-2 border-b border-[var(--line-soft)] bg-[var(--bg-card)] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="mt-2 bg-white rounded-[var(--r-tile)] shadow-xs border border-[var(--line-soft)] overflow-hidden">
+            <div className="px-3 py-2 border-b border-[var(--line-soft)] bg-[var(--bg-card)] flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-[var(--text-muted)]">
+                {categoryFilter === 'all' ? 'All Dosage Forms' : CATEGORY_CONFIG[categoryFilter].label} ·{' '}
+                {results.length} item{results.length === 1 ? '' : 's'} shown (click to add)
+              </span>
               <button
                 type="button"
-                onClick={() => setCategoryFilter('all')}
-                className={clsx(
-                  'px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer',
-                  categoryFilter === 'all'
-                    ? 'bg-[var(--green-900)] text-white'
-                    : 'bg-white border border-[var(--line-soft)] text-[var(--text-muted)]'
-                )}
+                onClick={() => setOpen(false)}
+                className="px-2.5 py-0.5 rounded bg-white border border-[var(--line-soft)] text-[var(--text-strong)] font-semibold hover:bg-[var(--bg-tile)] cursor-pointer"
               >
-                All Forms
+                Done / Hide
               </button>
-              {DOSAGE_FORM_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={clsx(
-                    'px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 cursor-pointer',
-                    categoryFilter === cat
-                      ? 'bg-[var(--green-900)] text-white'
-                      : 'bg-white border border-[var(--line-soft)] text-[var(--text-muted)]'
-                  )}
-                >
-                  {CATEGORY_CONFIG[cat].label}
-                </button>
-              ))}
             </div>
 
             <div className="max-h-72 overflow-y-auto divide-y divide-[var(--line-soft)]">

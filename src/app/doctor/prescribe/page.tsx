@@ -286,6 +286,7 @@ function PrescribeContent() {
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [pendingCancelReason, setPendingCancelReason] = useState('');
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [showOptionalClinical, setShowOptionalClinical] = useState(false);
 
   // Doctor drug favourites & recent lists
   const [favouriteIds, setFavouriteIds] = useState<string[]>(() => {
@@ -1168,17 +1169,14 @@ function PrescribeContent() {
         </Card>
       )}
 
-      {/* Allergy Status & Allergen Recording */}
-      <Card>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-          <div>
-            <h2 className="text-sm font-bold text-[var(--text-strong)] flex items-center gap-1.5">
-              <ShieldAlert size={16} className={allergyStatus === 'documented' ? 'text-red-600' : 'text-[var(--green-700)]'} />
+      {/* Compact Patient Allergy Status Bar */}
+      <Card className="!p-3.5 sm:!p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2">
+            <ShieldAlert size={16} className={allergyStatus === 'documented' ? 'text-red-600 shrink-0' : 'text-[var(--green-700)] shrink-0'} />
+            <h2 className="text-xs sm:text-sm font-bold text-[var(--text-strong)]">
               Patient Allergy Status
             </h2>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Explicitly distinguish unrecorded status, NKDA, and documented drug allergies.
-            </p>
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap text-xs">
@@ -1198,7 +1196,7 @@ function PrescribeContent() {
                   markDirty();
                 }}
                 className={clsx(
-                  'px-3 py-1.5 rounded-[var(--r-pill)] font-semibold border cursor-pointer',
+                  'px-3 py-1 rounded-[var(--r-pill)] font-semibold border cursor-pointer text-[11px]',
                   allergyStatus === opt.id
                     ? opt.id === 'documented'
                       ? 'bg-red-700 text-white border-red-700'
@@ -1213,7 +1211,7 @@ function PrescribeContent() {
         </div>
 
         {allergyStatus === 'documented' && (
-          <div className="space-y-2.5 pt-2 border-t border-[var(--line-soft)] text-xs">
+          <div className="space-y-2.5 pt-2.5 mt-2.5 border-t border-[var(--line-soft)] text-xs">
             <div className="flex flex-wrap gap-2">
               {allergies.map((a) => (
                 <span
@@ -1295,108 +1293,25 @@ function PrescribeContent() {
         )}
       </Card>
 
-      {/* Clinical Assessment & Diagnosis */}
-      <Card>
-        <CardHeader title="Clinical Assessment & Diagnosis" />
-        <p className="text-[11px] text-[var(--text-muted)] -mt-2 mb-3">
-          Optional fields hide automatically when blank; no placeholder diagnosis or generic advice is printed.
-        </p>
+      {/* Streamlined Diagnosis & Optional Vitals Row */}
+      <Card className="!p-3.5 sm:!p-4">
         <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Textarea
-              label="Chief Complaints"
-              value={chiefComplaints}
-              disabled={isLocked}
-              onChange={(e) => {
-                setChiefComplaints(e.target.value);
-                markDirty();
-              }}
-              placeholder="Symptoms & duration as reported by patient..."
-              rows={2}
-            />
-            <Textarea
-              label="Relevant Medical History"
-              value={medicalHistory}
-              disabled={isLocked}
-              onChange={(e) => {
-                setMedicalHistory(e.target.value);
-                markDirty();
-              }}
-              placeholder="Comorbidities, prior surgery, chronic therapy..."
-              rows={2}
-            />
-          </div>
-
-          <Input
-            label="Current Medications (if taking any)"
-            value={currentMedications}
-            disabled={isLocked}
-            onChange={(e) => {
-              setCurrentMedications(e.target.value);
-              markDirty();
-            }}
-            placeholder="e.g. Tab. Telmisartan 40mg OD"
-          />
-
-          {/* Vitals */}
-          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-            {(
-              [
-                { key: 'bp', label: 'BP (mmHg)', ph: '120/80' },
-                { key: 'pulse', label: 'Pulse (bpm)', ph: '76' },
-                { key: 'temperature', label: 'Temp (°F)', ph: '98.6' },
-                { key: 'spo2', label: 'SpO2 (%)', ph: '99%' },
-                { key: 'weight', label: 'Weight (kg)', ph: '68' },
-                { key: 'rbs', label: 'RBS (mg/dL)', ph: '110' },
-              ] as const
-            ).map((vf) => (
-              <div key={vf.key}>
-                <label className="block text-[10px] font-semibold text-[var(--text-muted)] mb-1">
-                  {vf.label}
-                </label>
-                <input
-                  type="text"
-                  disabled={isLocked}
-                  value={vitals[vf.key] || ''}
-                  onChange={(e) => {
-                    setVitals((v) => ({ ...v, [vf.key]: e.target.value }));
-                    markDirty();
-                  }}
-                  placeholder={vf.ph}
-                  className="h-9 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-2 text-xs"
-                />
-              </div>
-            ))}
-          </div>
-
-          <Textarea
-            label="Clinical Examination Findings"
-            value={clinicalExamination}
-            disabled={isLocked}
-            onChange={(e) => {
-              setClinicalExamination(e.target.value);
-              markDirty();
-            }}
-            placeholder="Local / systemic examination notes..."
-            rows={2}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            <div className="sm:col-span-9">
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+            <div className="sm:col-span-7">
               <Input
-                label="Diagnosis"
+                label="Diagnosis (Optional)"
                 value={diagnosis}
                 disabled={isLocked}
                 onChange={(e) => {
                   setDiagnosis(e.target.value);
                   markDirty();
                 }}
-                placeholder="Enter clinical diagnosis..."
+                placeholder="Enter diagnosis if applicable..."
               />
             </div>
-            <div className="sm:col-span-3">
-              <label className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                Diagnosis Certainty
+            <div className="sm:col-span-2">
+              <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
+                Certainty
               </label>
               <select
                 disabled={isLocked}
@@ -1405,24 +1320,77 @@ function PrescribeContent() {
                   setDiagnosisType(e.target.value as DiagnosisType);
                   markDirty();
                 }}
-                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-xs font-semibold"
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2 text-xs font-semibold"
               >
                 <option value="provisional">Provisional</option>
                 <option value="confirmed">Confirmed</option>
               </select>
             </div>
+            <div className="sm:col-span-3">
+              <button
+                type="button"
+                onClick={() => setShowOptionalClinical((v) => !v)}
+                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] bg-[var(--bg-tile)] hover:border-[var(--green-600)] px-3 text-[11px] font-semibold text-[var(--text-body)] cursor-pointer transition-colors"
+              >
+                {showOptionalClinical ? 'Hide Vitals & Exam' : '+ Vitals & Exam (Optional)'}
+              </button>
+            </div>
           </div>
+
+          {showOptionalClinical && (
+            <div className="pt-2.5 border-t border-[var(--line-soft)] space-y-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+                {(
+                  [
+                    { key: 'bp', label: 'BP (mmHg)', ph: '120/80' },
+                    { key: 'pulse', label: 'Pulse (bpm)', ph: '76' },
+                    { key: 'temperature', label: 'Temp (°F)', ph: '98.6' },
+                    { key: 'spo2', label: 'SpO2 (%)', ph: '99%' },
+                    { key: 'weight', label: 'Weight (kg)', ph: '68' },
+                    { key: 'rbs', label: 'RBS (mg/dL)', ph: '110' },
+                  ] as const
+                ).map((vf) => (
+                  <div key={vf.key}>
+                    <label className="block text-[10px] font-semibold text-[var(--text-muted)] mb-1">
+                      {vf.label}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={isLocked}
+                      value={vitals[vf.key] || ''}
+                      onChange={(e) => {
+                        setVitals((v) => ({ ...v, [vf.key]: e.target.value }));
+                        markDirty();
+                      }}
+                      placeholder={vf.ph}
+                      className="h-9 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-2 text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+              <Input
+                label="Clinical Examination Notes"
+                value={clinicalExamination}
+                disabled={isLocked}
+                onChange={(e) => {
+                  setClinicalExamination(e.target.value);
+                  markDirty();
+                }}
+                placeholder="Optional examination findings..."
+              />
+            </div>
+          )}
         </div>
       </Card>
 
-      {/* Dynamic 19-Category Medications Builder */}
+      {/* Fast Category-Aware Medications Builder */}
       <Card>
         <CardHeader
-          title="℞ Medications (Category-Aware Clinical Entry)"
+          title="℞ Medications"
           count={items.length}
         />
         <p className="text-[11px] text-[var(--text-muted)] -mt-2 mb-3">
-          Search verified products or add custom entries. No patient-specific dose, route, food timing, or duration is auto-fabricated.
+          Tap a form tab (Tablet, Syrup, Injection, Inhaler, etc.) or search by name to add medicines in one click.
         </p>
 
         {!isLocked && (
