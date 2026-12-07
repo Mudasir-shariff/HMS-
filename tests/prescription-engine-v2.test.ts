@@ -19,6 +19,7 @@ import {
   type AuthenticatedStaff,
 } from '../src/lib/prescriptions/server';
 import {
+  CLINIC_DOSAGE_FORM_CATEGORIES,
   DOSAGE_FORM_CATEGORIES,
   type StructuredMedicationItem,
   type StructuredPrescriptionPayload,
@@ -406,6 +407,17 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
 
   it('keeps formulary strictly at original 120 medicines, preserves bottle volumes, and avoids ambiguous IV / IM routes', () => {
     expect(VERIFIED_FORMULARY).toHaveLength(120);
+    const activeForms = Array.from(new Set(VERIFIED_FORMULARY.map((p) => p.dosageForm)));
+    expect(activeForms.sort()).toEqual(['capsule', 'inhaler', 'injection', 'sachet', 'syrup', 'tablet']);
+    expect(CLINIC_DOSAGE_FORM_CATEGORIES).toEqual([
+      'tablet',
+      'capsule',
+      'syrup',
+      'injection',
+      'inhaler',
+      'sachet',
+      'other',
+    ]);
     const syrups = searchFormulary('Becosules', 'syrup');
     expect(syrups.length).toBeGreaterThan(0);
     expect(syrups[0].volumeValue).toBe('100');

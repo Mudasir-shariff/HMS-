@@ -22,6 +22,20 @@ export const DOSAGE_FORM_CATEGORIES = [
 
 export type DosageFormCategory = (typeof DOSAGE_FORM_CATEGORIES)[number];
 
+/**
+ * Active dosage-form categories present in the clinic's original formulary
+ * plus `other` for custom medication entries.
+ */
+export const CLINIC_DOSAGE_FORM_CATEGORIES: DosageFormCategory[] = [
+  'tablet',
+  'capsule',
+  'syrup',
+  'injection',
+  'inhaler',
+  'sachet',
+  'other',
+];
+
 export const FOOD_RELATION_OPTIONS = [
   'before_food',
   'after_food',

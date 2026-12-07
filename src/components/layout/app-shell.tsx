@@ -109,7 +109,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pillNavItems = navItems.slice(0, 5);
 
   return (
-    <div className="min-h-dvh bg-[var(--bg-canvas)]">
+    <div className="min-h-dvh bg-[var(--bg-canvas)] overflow-x-clip">
       {/* ── Top Bar ── */}
       <header className="sticky top-0 z-40 h-16 bg-white/95 backdrop-blur-md border-b border-[var(--line-soft)] pt-safe shadow-xs">
         <div className="flex items-center justify-between h-full px-3 sm:px-4 lg:px-8">
@@ -368,10 +368,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main
         className={clsx(
           'px-3 sm:px-4 lg:px-8 py-4 sm:py-6 max-w-[1400px] mx-auto flex flex-col min-h-[calc(100dvh-64px)] justify-between',
-          hideMobileBottomNav ? 'pb-36 sm:pb-28 pb-safe lg:pb-28' : 'pb-24 lg:pb-8'
+          hideMobileBottomNav ? 'pb-40 sm:pb-28 pb-safe lg:pb-28' : 'pb-24 lg:pb-8'
         )}
       >
-        <div>
+        <div className="min-w-0 w-full">
           {!hasAccess ? (
             <div className="py-16 text-center max-w-md mx-auto">
               <div className="h-16 w-16 rounded-full bg-red-100 text-red-600 flex items-center justify-center mx-auto mb-4">

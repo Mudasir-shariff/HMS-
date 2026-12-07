@@ -166,16 +166,14 @@ export function renderPrescriptionPrintHtml(
     <div style="text-align:right;"><span class="muted">Status:</span> <strong>${esc((rx.status || 'finalised').toUpperCase())}</strong></div>
   </div>
 
-  <div class="allergy-strip">
-    <strong>Allergy Status:</strong> ${esc(allergyText)}
-  </div>
+  ${allergyStatus !== 'not_recorded' ? `<div class="allergy-strip"><strong>Allergy Status:</strong> ${esc(allergyText)}</div>` : ''}
 
   ${rx.chief_complaints?.trim() ? `<div class="section"><div class="label">Chief Complaints</div><div>${esc(rx.chief_complaints)}</div></div>` : ''}
   ${rx.medical_history?.trim() ? `<div class="section"><div class="label">Relevant Medical History</div><div>${esc(rx.medical_history)}</div></div>` : ''}
   ${rx.current_medications?.trim() ? `<div class="section"><div class="label">Current Medications</div><div>${esc(rx.current_medications)}</div></div>` : ''}
   ${vitalParts.length > 0 ? `<div class="section"><div class="label">Vitals</div><div>${vitalParts.join(' &nbsp;|&nbsp; ')}</div></div>` : ''}
   ${rx.clinical_examination?.trim() ? `<div class="section"><div class="label">Clinical Examination</div><div>${esc(rx.clinical_examination)}</div></div>` : ''}
-  ${rx.diagnosis?.trim() ? `<div class="section"><div class="label">${rx.diagnosis_type === 'confirmed' ? 'Confirmed Diagnosis' : 'Provisional Diagnosis'}</div><div><strong>${esc(rx.diagnosis)}</strong></div></div>` : ''}
+  ${rx.diagnosis?.trim() ? `<div class="section"><div class="label">Diagnosis</div><div><strong>${esc(rx.diagnosis)}</strong></div></div>` : ''}
 
   ${rowsHtml ? `
   <div style="margin-top: 12px;">

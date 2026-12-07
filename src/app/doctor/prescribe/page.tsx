@@ -25,7 +25,7 @@ import {
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { clsx } from 'clsx';
-import { Button, Card, CardHeader, Dialog, Input, Textarea, useToast } from '@/components/ui';
+import { Button, Card, Dialog, Input, Textarea, useToast } from '@/components/ui';
 import { useShellUi } from '@/components/layout';
 import { useAuth } from '@/lib/auth/context';
 import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
@@ -93,9 +93,6 @@ const LAB_TEST_SUGGESTIONS = [
   'Ultrasound Whole Abdomen',
   'Serum Creatinine & Electrolytes',
 ];
-
-const FAVOURITES_STORAGE_KEY = 'hms_doctor_fav_drugs_v2';
-const RECENT_STORAGE_KEY = 'hms_doctor_recent_drugs_v2';
 
 export default function PrescribePage() {
   return (
@@ -286,37 +283,10 @@ function PrescribeContent() {
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [pendingCancelReason, setPendingCancelReason] = useState('');
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
-  const [showOptionalClinical, setShowOptionalClinical] = useState(false);
-
-  // Doctor drug favourites & recent lists
-  const [favouriteIds, setFavouriteIds] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      return JSON.parse(localStorage.getItem(FAVOURITES_STORAGE_KEY) || '[]');
-    } catch {
-      return [];
-    }
-  });
-  const [recentIds, setRecentIds] = useState<string[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      return JSON.parse(localStorage.getItem(RECENT_STORAGE_KEY) || '[]');
-    } catch {
-      return [];
-    }
-  });
-
-  const frequentDrugIds = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const rx of prescriptions) {
-      for (const it of rx.items || []) {
-        if (it.drug_id) counts.set(it.drug_id, (counts.get(it.drug_id) || 0) + 1);
-      }
-    }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([id]) => id);
-  }, [prescriptions]);
+  const [showMoreNotes, setShowMoreNotes] = useState(
+    () => Boolean(existingRx?.activity_restrictions?.trim() || existingRx?.additional_note?.trim())
+  );
+  const [showValidationErrors, setShowValidationErrors] = useState(false);
 
   const draftStorageKey = `hms_rx_draft:${visitId || resolvedPatientId || 'adhoc'}:${user?.id || 'doc'}`;
   const isLocked =
@@ -617,6 +587,7 @@ function PrescribeContent() {
     [currentPayload, isAmending]
   );
 
+  const criticalWarnings = validation.warnings.filter((w) => w.code !== 'ALLERGY_STATUS_NOT_RECORDED');
   const hasAllergyAlert = validation.warnings.some((w) => w.code === 'ALLERGY_MATCH');
   const allergyOverrideMissing = hasAllergyAlert && !warningOverrideReason.trim();
 
@@ -629,28 +600,12 @@ function PrescribeContent() {
     const newItem = createMedicationFromProduct(product, items.length);
     setItems((prev) => [...prev, newItem]);
     markDirty();
-
-    const nextRecent = [product.id, ...recentIds.filter((id) => id !== product.id)].slice(0, 15);
-    setRecentIds(nextRecent);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(nextRecent));
-    }
   }
 
   function handleAddCustom(name: string, dosageForm: DosageFormCategory) {
     const newItem = createCustomMedicationItem(name, dosageForm, items.length);
     setItems((prev) => [...prev, newItem]);
     markDirty();
-  }
-
-  function handleToggleFavourite(drugId: string) {
-    const next = favouriteIds.includes(drugId)
-      ? favouriteIds.filter((id) => id !== drugId)
-      : [drugId, ...favouriteIds];
-    setFavouriteIds(next);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(FAVOURITES_STORAGE_KEY, JSON.stringify(next));
-    }
   }
 
   function moveItem(index: number, delta: -1 | 1) {
@@ -663,18 +618,6 @@ function PrescribeContent() {
       return copy.map((it, idx) => ({ ...it, sortOrder: idx }));
     });
     markDirty();
-  }
-
-  function duplicateItem(item: StructuredMedicationItem) {
-    const cloned: StructuredMedicationItem = {
-      ...item,
-      id: `med-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      sortOrder: items.length,
-      needsReview: true,
-    };
-    setItems((prev) => [...prev, cloned]);
-    markDirty();
-    toast.info(`Duplicated "${item.displayName}" — marked for review.`);
   }
 
   async function persistAllergiesIfNeeded() {
@@ -704,12 +647,14 @@ function PrescribeContent() {
     }
     if (targetStatus === 'finalised' || targetStatus === 'amended') {
       if (!validation.validForFinalise) {
-        const msg = validation.errors[0]?.message || 'Please fix blocking validation errors first.';
+        setShowValidationErrors(true);
+        const msg = validation.errors[0]?.message || 'Please complete highlighted medication fields first.';
         setSaveError(msg);
         toast.error(msg);
         return;
       }
       if (allergyOverrideMissing) {
+        setShowValidationErrors(true);
         const msg = 'Document an explicit allergy override reason before finalising.';
         setSaveError(msg);
         toast.error(msg);
@@ -742,6 +687,7 @@ function PrescribeContent() {
       setRxStatus(finalStatus);
       setIsAmending(false);
       setIsDirty(false);
+      setShowValidationErrors(false);
 
       if (typeof window !== 'undefined' && (finalStatus === 'finalised' || finalStatus === 'amended')) {
         localStorage.removeItem(draftStorageKey);
@@ -834,7 +780,7 @@ function PrescribeContent() {
         rxNumber ? `Ref: ${rxNumber}` : '',
         `Patient: ${resolvedPatientName} (${resolvedAge}Y${resolvedGender ? ` / ${resolvedGender}` : ''})`,
         `Doctor: ${doctor.fullName}`,
-        diagnosis.trim() ? `Diagnosis (${diagnosisType}): ${diagnosis}` : '',
+        diagnosis.trim() ? `Diagnosis: ${diagnosis}` : '',
         items.length > 0
           ? `\nMedications:\n` +
             items
@@ -884,103 +830,110 @@ function PrescribeContent() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="flex items-center bg-white rounded-[var(--r-pill)] border border-[var(--line-soft)] p-0.5 text-xs">
+            <div className="space-y-2 w-full sm:w-auto">
+              <div className="grid grid-cols-3 sm:flex items-center bg-white rounded-[var(--r-pill)] border border-[var(--line-soft)] p-0.5 text-xs">
                 {(['A4', 'A5', 'thermal'] as const).map((sz) => (
                   <button
                     key={sz}
                     type="button"
                     onClick={() => setPaperSize(sz)}
                     className={clsx(
-                      'px-2.5 py-1 rounded-[var(--r-pill)] font-semibold cursor-pointer',
+                      'px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-[var(--r-pill)] font-semibold cursor-pointer text-center',
                       paperSize === sz ? 'bg-[var(--green-900)] text-white' : 'text-[var(--text-muted)]'
                     )}
                   >
-                    {sz === 'thermal' ? '80mm Thermal' : `${sz} Sheet`}
+                    {sz === 'thermal' ? '80mm' : `${sz} Sheet`}
                   </button>
                 ))}
               </div>
 
-              <Button size="sm" icon={<Printer size={14} />} onClick={() => window.print()}>
-                Print
-              </Button>
+              <div className="grid grid-cols-2 sm:flex sm:items-center sm:flex-wrap gap-1.5 sm:gap-2">
+                <Button size="sm" icon={<Printer size={14} />} className="w-full sm:w-auto" onClick={() => window.print()}>
+                  Print
+                </Button>
 
-              {rxNumber && (
-                <a
-                  href={`/api/prescriptions/${encodeURIComponent(rxId)}/pdf?paper=${paperSize}&download=1`}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] text-xs font-semibold text-[var(--text-strong)] hover:bg-[var(--bg-tile)]"
-                >
-                  <Download size={13} />
-                  Download PDF/Print File
-                </a>
-              )}
+                {rxNumber && (
+                  <a
+                    href={`/api/prescriptions/${encodeURIComponent(rxId)}/pdf?paper=${paperSize}&download=1`}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[36px] h-9 px-3 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-xs font-semibold text-[var(--text-strong)] hover:bg-[var(--bg-tile)]"
+                  >
+                    <Download size={13} />
+                    <span>PDF</span>
+                  </a>
+                )}
 
-              {activePatient?.phone && (
-                <a
-                  href={`https://wa.me/91${activePatient.phone}?text=${waText}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[var(--r-pill)] bg-[#25D366] text-white text-xs font-semibold"
-                >
-                  <MessageSquare size={13} />
-                  WhatsApp
-                </a>
-              )}
+                {activePatient?.phone && (
+                  <a
+                    href={`https://wa.me/91${activePatient.phone}?text=${waText}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[36px] h-9 px-3 rounded-[var(--r-control)] bg-[#25D366] text-white text-xs font-semibold"
+                  >
+                    <MessageSquare size={13} />
+                    <span>WhatsApp</span>
+                  </a>
+                )}
 
-              {!isLocked ? (
-                <>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<ArrowLeft size={13} />}
-                    onClick={() => setMode('edit')}
-                  >
-                    Back to Edit
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    loading={isSaving}
-                    disabled={!validation.validForFinalise || allergyOverrideMissing}
-                    icon={<CheckCircle size={13} />}
-                    onClick={() =>
-                      persistPrescription(isAmending ? 'amended' : 'finalised', { openPreview: true })
-                    }
-                  >
-                    {isAmending ? 'Save Amendment' : 'Finalise Prescription'}
-                  </Button>
-                </>
-              ) : (
-                <>
-                  {rxStatus !== 'cancelled' && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        icon={<FileEdit size={13} />}
-                        onClick={() => setShowAmendDialog(true)}
-                      >
-                        Amend Rx
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        icon={<Ban size={13} />}
-                        onClick={() => setShowCancelDialog(true)}
-                      >
-                        Cancel Rx
-                      </Button>
-                    </>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => router.push('/doctor')}
-                  >
-                    Back to Queue
-                  </Button>
-                </>
-              )}
+                {!isLocked ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<ArrowLeft size={13} />}
+                      className="w-full sm:w-auto"
+                      onClick={() => setMode('edit')}
+                    >
+                      Back to Edit
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      loading={isSaving}
+                      disabled={!validation.validForFinalise || allergyOverrideMissing}
+                      icon={<CheckCircle size={13} />}
+                      className="w-full sm:w-auto col-span-2 sm:col-span-1"
+                      onClick={() =>
+                        persistPrescription(isAmending ? 'amended' : 'finalised', { openPreview: true })
+                      }
+                    >
+                      {isAmending ? 'Save Amendment' : 'Finalise Rx'}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    {rxStatus !== 'cancelled' && (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          icon={<FileEdit size={13} />}
+                          className="w-full sm:w-auto"
+                          onClick={() => setShowAmendDialog(true)}
+                        >
+                          Amend Rx
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          icon={<Ban size={13} />}
+                          className="w-full sm:w-auto"
+                          onClick={() => setShowCancelDialog(true)}
+                        >
+                          Cancel Rx
+                        </Button>
+                      </>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="w-full sm:w-auto col-span-2 sm:col-span-1"
+                      onClick={() => router.push('/doctor')}
+                    >
+                      Back to Queue
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1077,51 +1030,51 @@ function PrescribeContent() {
   );
 
   return (
-    <div className="pb-40 sm:pb-32 pb-safe space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-3">
+    <div className="pb-36 sm:pb-24 pb-safe space-y-3 min-w-0">
+      {/* Compact Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={handleBackToQueue}
-            className="h-11 px-3 flex items-center gap-1.5 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-xs font-semibold cursor-pointer"
+            className="h-9 px-2.5 flex items-center gap-1 rounded-[var(--r-control)] bg-white border border-[var(--line-soft)] text-xs font-semibold cursor-pointer shrink-0"
           >
-            <ArrowLeft size={16} />
+            <ArrowLeft size={14} />
             <span>Queue</span>
           </button>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-strong)]">
+              <h1 className="text-base sm:text-xl font-bold text-[var(--text-strong)]">
                 {token
-                  ? `Consultation · Token #${String(token).padStart(2, '0')}`
+                  ? `Token #${String(token).padStart(2, '0')}`
                   : uaid
-                  ? `In-Patient Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
-                  : 'Consultation Prescription'}
+                  ? `IP Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
+                  : 'New Prescription'}
               </h1>
               {localDraftSavedAt ? (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                  Local Draft Saved ({new Date(localDraftSavedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
+                  Draft {new Date(localDraftSavedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
                 </span>
               ) : (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 uppercase">
-                  {isAmending ? 'Amending Finalised Rx' : rxStatus}
+                  {isAmending ? 'Amending' : rxStatus}
                 </span>
               )}
             </div>
-            <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Patient: <strong>{resolvedPatientName}</strong> ({resolvedAge}y
-              {resolvedGender ? ` · ${resolvedGender}` : ''} · UHID: {resolvedUhid}) ·{' '}
-              <strong>{doctor.fullName}</strong>
+            <p className="text-xs text-[var(--text-muted)] break-words">
+              <strong>{resolvedPatientName}</strong> ({resolvedAge}y
+              {resolvedGender ? ` · ${resolvedGender}` : ''} · {resolvedUhid})
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
           <Button
             type="button"
             size="sm"
             variant="secondary"
-            icon={<History size={14} />}
+            icon={<History size={13} />}
+            className="w-full sm:w-auto"
             onClick={() => setShowPreviousRxModal(true)}
           >
             Previous Rx ({previousPatientPrescriptions.length})
@@ -1130,7 +1083,8 @@ function PrescribeContent() {
             type="button"
             size="sm"
             variant="secondary"
-            icon={<Bookmark size={14} />}
+            icon={<Bookmark size={13} />}
+            className="w-full sm:w-auto"
             onClick={() => setShowTemplatesModal(true)}
           >
             Templates ({templates.length})
@@ -1140,23 +1094,18 @@ function PrescribeContent() {
 
       {/* Standalone Patient Selector when opened without a Visit/Patient context */}
       {!visitId && !patientIdParam && !uaid && !hasExplicitUrlPatient && patients.length > 0 && (
-        <Card>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-bold text-[var(--text-strong)]">
-                {needsPatientSelection ? 'Select Patient for Prescription' : 'Selected Patient'}
-              </p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Choose a registered patient below or open a patient directly from the Doctor Queue.
-              </p>
-            </div>
+        <Card className="!p-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-xs font-bold text-[var(--text-strong)]">
+              {needsPatientSelection ? 'Select Patient *' : 'Patient'}
+            </p>
             <select
               value={manualPatientId}
               onChange={(e) => {
                 setManualPatientId(e.target.value);
                 markDirty();
               }}
-              className="h-10 sm:w-80 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-3 text-xs font-semibold"
+              className="h-10 sm:h-9 w-full sm:w-80 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs font-semibold"
             >
               <option value="">-- Choose a patient --</option>
               {patients.map((p) => (
@@ -1169,22 +1118,35 @@ function PrescribeContent() {
         </Card>
       )}
 
-      {/* Compact Patient Allergy Status Bar */}
-      <Card className="!p-3.5 sm:!p-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <ShieldAlert size={16} className={allergyStatus === 'documented' ? 'text-red-600 shrink-0' : 'text-[var(--green-700)] shrink-0'} />
-            <h2 className="text-xs sm:text-sm font-bold text-[var(--text-strong)]">
-              Patient Allergy Status
-            </h2>
+      {/* Card 1: Compact Diagnosis + Inline Allergy Status */}
+      <Card className="!p-3">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 text-xs min-w-0">
+          <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
+            <label htmlFor="rx-diagnosis" className="text-[11px] font-bold text-[var(--text-strong)] shrink-0">
+              Diagnosis:
+            </label>
+            <input
+              id="rx-diagnosis"
+              type="text"
+              value={diagnosis}
+              disabled={isLocked}
+              onChange={(e) => {
+                setDiagnosis(e.target.value);
+                markDirty();
+              }}
+              placeholder="Optional diagnosis..."
+              className="h-10 sm:h-9 w-full min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs focus:outline-none focus:border-[var(--green-600)]"
+            />
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap text-xs">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <ShieldAlert size={14} className={allergyStatus === 'documented' ? 'text-red-600 shrink-0' : 'text-[var(--green-700)] shrink-0'} />
+            <span className="text-[11px] font-bold text-[var(--text-strong)]">Allergy:</span>
             {(
               [
                 { id: 'not_recorded', label: 'Not Recorded' },
-                { id: 'no_known_allergies', label: 'No Known Allergies (NKDA)' },
-                { id: 'documented', label: 'Documented Allergies' },
+                { id: 'no_known_allergies', label: 'NKDA' },
+                { id: 'documented', label: 'Documented' },
               ] as const
             ).map((opt) => (
               <button
@@ -1196,12 +1158,12 @@ function PrescribeContent() {
                   markDirty();
                 }}
                 className={clsx(
-                  'px-3 py-1 rounded-[var(--r-pill)] font-semibold border cursor-pointer text-[11px]',
+                  'px-2.5 py-1 rounded-[var(--r-pill)] font-semibold border cursor-pointer text-[11px]',
                   allergyStatus === opt.id
                     ? opt.id === 'documented'
                       ? 'bg-red-700 text-white border-red-700'
                       : 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
-                    : 'bg-white text-[var(--text-muted)] border-[var(--line-soft)]'
+                    : 'bg-white text-[var(--text-muted)] border-[var(--line-soft)] hover:border-[var(--green-600)]'
                 )}
               >
                 {opt.label}
@@ -1211,32 +1173,34 @@ function PrescribeContent() {
         </div>
 
         {allergyStatus === 'documented' && (
-          <div className="space-y-2.5 pt-2.5 mt-2.5 border-t border-[var(--line-soft)] text-xs">
-            <div className="flex flex-wrap gap-2">
-              {allergies.map((a) => (
-                <span
-                  key={a.id}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-red-50 border border-red-200 text-red-900 font-semibold"
-                >
-                  <span>
-                    {a.allergen_name}
-                    {a.reaction ? ` (${a.reaction})` : ''} · {a.severity}
+          <div className="space-y-2 pt-2 mt-2 border-t border-[var(--line-soft)] text-xs">
+            {allergies.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {allergies.map((a) => (
+                  <span
+                    key={a.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-900 font-semibold text-[11px]"
+                  >
+                    <span>
+                      {a.allergen_name}
+                      {a.reaction ? ` (${a.reaction})` : ''} · {a.severity}
+                    </span>
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllergies((prev) => prev.filter((x) => x.id !== a.id));
+                          markDirty();
+                        }}
+                        className="text-red-700 hover:text-red-950 cursor-pointer"
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
                   </span>
-                  {!isLocked && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAllergies((prev) => prev.filter((x) => x.id !== a.id));
-                        markDirty();
-                      }}
-                      className="text-red-700 hover:text-red-950 cursor-pointer"
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
-                </span>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {!isLocked && (
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1245,19 +1209,19 @@ function PrescribeContent() {
                   value={newAllergen}
                   onChange={(e) => setNewAllergen(e.target.value)}
                   placeholder="Allergen (e.g. Penicillin, Diclofenac, Sulfa)"
-                  className="sm:col-span-5 h-9 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5"
+                  className="sm:col-span-5 h-10 sm:h-8 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-base sm:text-xs"
                 />
                 <input
                   type="text"
                   value={newAllergyReaction}
                   onChange={(e) => setNewAllergyReaction(e.target.value)}
-                  placeholder="Reaction (e.g. Rash, Anaphylaxis)"
-                  className="sm:col-span-4 h-9 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5"
+                  placeholder="Reaction (optional)"
+                  className="sm:col-span-4 h-10 sm:h-8 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-base sm:text-xs"
                 />
                 <select
                   value={newAllergySeverity}
                   onChange={(e) => setNewAllergySeverity(e.target.value as any)}
-                  className="sm:col-span-2 h-9 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2"
+                  className="sm:col-span-2 h-10 sm:h-8 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2 text-base sm:text-xs"
                 >
                   <option value="mild">Mild</option>
                   <option value="moderate">Moderate</option>
@@ -1293,134 +1257,37 @@ function PrescribeContent() {
         )}
       </Card>
 
-      {/* Streamlined Diagnosis & Optional Vitals Row */}
-      <Card className="!p-3.5 sm:!p-4">
-        <div className="space-y-3 text-xs">
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-            <div className="sm:col-span-7">
-              <Input
-                label="Diagnosis (Optional)"
-                value={diagnosis}
-                disabled={isLocked}
-                onChange={(e) => {
-                  setDiagnosis(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Enter diagnosis if applicable..."
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold text-[var(--text-muted)] mb-1">
-                Certainty
-              </label>
-              <select
-                disabled={isLocked}
-                value={diagnosisType}
-                onChange={(e) => {
-                  setDiagnosisType(e.target.value as DiagnosisType);
-                  markDirty();
-                }}
-                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2 text-xs font-semibold"
-              >
-                <option value="provisional">Provisional</option>
-                <option value="confirmed">Confirmed</option>
-              </select>
-            </div>
-            <div className="sm:col-span-3">
-              <button
-                type="button"
-                onClick={() => setShowOptionalClinical((v) => !v)}
-                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] bg-[var(--bg-tile)] hover:border-[var(--green-600)] px-3 text-[11px] font-semibold text-[var(--text-body)] cursor-pointer transition-colors"
-              >
-                {showOptionalClinical ? 'Hide Vitals & Exam' : '+ Vitals & Exam (Optional)'}
-              </button>
-            </div>
-          </div>
-
-          {showOptionalClinical && (
-            <div className="pt-2.5 border-t border-[var(--line-soft)] space-y-2.5">
-              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-                {(
-                  [
-                    { key: 'bp', label: 'BP (mmHg)', ph: '120/80' },
-                    { key: 'pulse', label: 'Pulse (bpm)', ph: '76' },
-                    { key: 'temperature', label: 'Temp (°F)', ph: '98.6' },
-                    { key: 'spo2', label: 'SpO2 (%)', ph: '99%' },
-                    { key: 'weight', label: 'Weight (kg)', ph: '68' },
-                    { key: 'rbs', label: 'RBS (mg/dL)', ph: '110' },
-                  ] as const
-                ).map((vf) => (
-                  <div key={vf.key}>
-                    <label className="block text-[10px] font-semibold text-[var(--text-muted)] mb-1">
-                      {vf.label}
-                    </label>
-                    <input
-                      type="text"
-                      disabled={isLocked}
-                      value={vitals[vf.key] || ''}
-                      onChange={(e) => {
-                        setVitals((v) => ({ ...v, [vf.key]: e.target.value }));
-                        markDirty();
-                      }}
-                      placeholder={vf.ph}
-                      className="h-9 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-2 text-xs"
-                    />
-                  </div>
-                ))}
-              </div>
-              <Input
-                label="Clinical Examination Notes"
-                value={clinicalExamination}
-                disabled={isLocked}
-                onChange={(e) => {
-                  setClinicalExamination(e.target.value);
-                  markDirty();
-                }}
-                placeholder="Optional examination findings..."
-              />
-            </div>
-          )}
+      {/* Card 2: Fast Medications Builder */}
+      <Card className="!p-3 sm:!p-3.5 space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[var(--text-strong)]">
+            ℞ Medications ({items.length})
+          </h2>
         </div>
-      </Card>
-
-      {/* Fast Category-Aware Medications Builder */}
-      <Card>
-        <CardHeader
-          title="℞ Medications"
-          count={items.length}
-        />
-        <p className="text-[11px] text-[var(--text-muted)] -mt-2 mb-3">
-          Tap a form tab (Tablet, Syrup, Injection, Inhaler, etc.) or search by name to add medicines in one click.
-        </p>
 
         {!isLocked && (
-          <div className="mb-4">
-            <MedicineSearchPanel
-              addedDrugIds={items.map((i) => i.drugId || '').filter(Boolean)}
-              recentDrugIds={recentIds}
-              frequentDrugIds={frequentDrugIds}
-              favouriteDrugIds={favouriteIds}
-              onToggleFavourite={handleToggleFavourite}
-              onSelectProduct={handleSelectProduct}
-              onAddCustom={handleAddCustom}
-              disabled={isLocked}
-            />
-          </div>
+          <MedicineSearchPanel
+            addedDrugIds={items.map((i) => i.drugId || '').filter(Boolean)}
+            onSelectProduct={handleSelectProduct}
+            onAddCustom={handleAddCustom}
+            disabled={isLocked}
+          />
         )}
 
         {items.length === 0 ? (
-          <div className="text-center py-8 text-xs text-[var(--text-muted)] border border-dashed border-[var(--line-soft)] rounded-[var(--r-tile)]">
-            <Stethoscope size={20} className="mx-auto mb-1.5 opacity-60" />
-            No medications added yet. Search above to select a medicine or add a custom item.
+          <div className="text-center py-5 text-xs text-[var(--text-muted)] border border-dashed border-[var(--line-soft)] rounded-[var(--r-tile)]">
+            <Stethoscope size={18} className="mx-auto mb-1 opacity-60" />
+            Select a category tab or search above to add medicines.
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2">
             {items.map((it, idx) => (
               <DynamicMedicationCard
                 key={it.id}
                 item={it}
                 index={idx}
                 total={items.length}
+                showErrors={showValidationErrors}
                 issues={[
                   ...validation.errors.filter((e) => e.itemId === it.id),
                   ...validation.warnings.filter((w) => w.itemId === it.id),
@@ -1432,7 +1299,6 @@ function PrescribeContent() {
                 }}
                 onMoveUp={() => moveItem(idx, -1)}
                 onMoveDown={() => moveItem(idx, 1)}
-                onDuplicate={() => duplicateItem(it)}
                 onRemove={() => {
                   setItems((prev) => prev.filter((x) => x.id !== it.id));
                   markDirty();
@@ -1443,107 +1309,165 @@ function PrescribeContent() {
         )}
       </Card>
 
-      {/* Investigations / Lab Tests */}
-      <Card>
-        <CardHeader title="Investigations Recommended" count={labTests.length} />
-        <div className="relative mb-3">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
-          <input
-            type="text"
-            disabled={isLocked}
-            value={labSearch}
-            onChange={(e) => setLabSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && labSearch.trim()) {
-                e.preventDefault();
-                if (!labTests.includes(labSearch.trim())) {
-                  setLabTests((prev) => [...prev, labSearch.trim()]);
-                  markDirty();
-                }
-                setLabSearch('');
-              }
-            }}
-            placeholder="Search or type investigation (e.g. CBC, X-Ray Knee AP/Lat, HbA1c)..."
-            className="h-10 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] pl-9 pr-3 text-xs"
-          />
-        </div>
-        {labSearch && labSuggestions.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {labSuggestions.slice(0, 6).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setLabTests((prev) => [...prev, t]);
-                  setLabSearch('');
-                  markDirty();
+      {/* Card 3: Investigations, Advice, Stamps & Follow-Up */}
+      <Card className="!p-3 sm:!p-3.5 space-y-2.5 text-xs">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {/* Investigations */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-bold text-[var(--text-strong)]">
+              Investigations ({labTests.length})
+            </label>
+            <div className="relative">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
+              <input
+                type="text"
+                disabled={isLocked}
+                value={labSearch}
+                onChange={(e) => setLabSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && labSearch.trim()) {
+                    e.preventDefault();
+                    if (!labTests.includes(labSearch.trim())) {
+                      setLabTests((prev) => [...prev, labSearch.trim()]);
+                      markDirty();
+                    }
+                    setLabSearch('');
+                  }
                 }}
-                className="text-xs px-2.5 py-1 rounded-full bg-[var(--bg-tile)] border border-[var(--line-soft)] hover:border-[var(--green-600)] cursor-pointer inline-flex items-center gap-1"
-              >
-                <Plus size={12} /> {t}
-              </button>
-            ))}
-          </div>
-        )}
-        {labTests.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {labTests.map((t) => (
-              <span
-                key={t}
-                className="inline-flex items-center gap-1.5 bg-[var(--sage-100)] text-[var(--green-900)] px-3 py-1 rounded-full text-xs font-medium"
-              >
-                {t}
-                {!isLocked && (
+                placeholder="Type & press Enter (e.g. CBC, X-Ray, HbA1c)..."
+                className="h-10 sm:h-9 w-full min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] pl-8 pr-2.5 text-base sm:text-xs"
+              />
+            </div>
+            {labSearch && labSuggestions.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {labSuggestions.slice(0, 5).map((t) => (
                   <button
+                    key={t}
                     type="button"
                     onClick={() => {
-                      setLabTests((prev) => prev.filter((x) => x !== t));
+                      setLabTests((prev) => [...prev, t]);
+                      setLabSearch('');
                       markDirty();
                     }}
-                    className="cursor-pointer hover:text-red-700"
+                    className="text-[11px] px-2 py-0.5 rounded-full bg-[var(--bg-tile)] border border-[var(--line-soft)] hover:border-[var(--green-600)] cursor-pointer inline-flex items-center gap-1"
                   >
-                    <X size={12} />
+                    <Plus size={11} /> {t}
                   </button>
-                )}
-              </span>
-            ))}
+                ))}
+              </div>
+            )}
+            {labTests.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {labTests.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1 bg-[var(--sage-100)] text-[var(--green-900)] px-2.5 py-0.5 rounded-full text-[11px] font-medium"
+                  >
+                    {t}
+                    {!isLocked && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabTests((prev) => prev.filter((x) => x !== t));
+                          markDirty();
+                        }}
+                        className="cursor-pointer hover:text-red-700"
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </Card>
 
-      {/* Advice, Activity Restrictions & Follow-Up */}
-      <Card>
-        <CardHeader title="Doctor Advice, Activity Restrictions & Follow-Up" />
-        <div className="space-y-3 text-xs">
-          <Textarea
-            label="Doctor Clinical Advice (Printed only when entered)"
-            value={advice}
-            disabled={isLocked}
-            onChange={(e) => {
-              setAdvice(e.target.value);
-              markDirty();
-            }}
-            placeholder="Enter consultation-specific advice..."
-            rows={3}
-          />
+          {/* Clinical Advice */}
+          <div>
+            <Textarea
+              label="Clinical Advice"
+              value={advice}
+              disabled={isLocked}
+              onChange={(e) => {
+                setAdvice(e.target.value);
+                markDirty();
+              }}
+              placeholder="Optional consultation advice..."
+              rows={2}
+            />
+          </div>
+        </div>
 
-          <Textarea
-            label="Activity Restrictions"
-            value={activityRestrictions}
-            disabled={isLocked}
-            onChange={(e) => {
-              setActivityRestrictions(e.target.value);
-              markDirty();
-            }}
-            placeholder="Optional activity restrictions or limb care..."
-            rows={2}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        {/* Follow-Up + Stamps Row */}
+        <div className="pt-2 border-t border-[var(--line-soft)] flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-[var(--text-strong)] mr-0.5">Follow-Up:</span>
             {[
-              { key: 'avoid', label: 'AVOID Stamp', val: stampAvoid, set: setStampAvoid },
-              { key: 'nomassage', label: 'No Massage / Ointment Stamp', val: stampNoMassage, set: setStampNoMassage },
-              { key: 'allergy', label: 'Allergy Emergency Stamp', val: stampAllergyAlert, set: setStampAllergyAlert },
+              { label: '+3d', days: 3 },
+              { label: '+5d', days: 5 },
+              { label: '+7d', days: 7 },
+              { label: '+10d', days: 10 },
+              { label: '+14d', days: 14 },
+              { label: '+30d', days: 30 },
+            ].map((preset) => {
+              const d = new Date();
+              d.setDate(d.getDate() + preset.days);
+              const y = d.getFullYear();
+              const m = String(d.getMonth() + 1).padStart(2, '0');
+              const day = String(d.getDate()).padStart(2, '0');
+              const isoLocal = `${y}-${m}-${day}`;
+              const active = followUpDate === isoLocal;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() => {
+                    setFollowUpDate(isoLocal);
+                    markDirty();
+                  }}
+                  className={clsx(
+                    'text-[11px] px-2 py-1 rounded-[var(--r-pill)] font-semibold border transition-colors cursor-pointer',
+                    active
+                      ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+                      : 'bg-white text-[var(--text-muted)] border-[var(--line-soft)] hover:border-[var(--green-600)]'
+                  )}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+            <div className="grid grid-cols-1 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+              <input
+                id="rx-followup-date"
+                type="date"
+                disabled={isLocked}
+                value={followUpDate}
+                onChange={(e) => {
+                  setFollowUpDate(e.target.value);
+                  markDirty();
+                }}
+                className="h-10 sm:h-8 w-full sm:w-auto min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2 text-base sm:text-xs bg-white"
+              />
+              <input
+                type="text"
+                disabled={isLocked}
+                value={followUpInstructions}
+                onChange={(e) => {
+                  setFollowUpInstructions(e.target.value);
+                  markDirty();
+                }}
+                placeholder="Follow-up note..."
+                className="h-10 sm:h-8 w-full sm:w-44 min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] px-2.5 text-base sm:text-xs bg-white"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { key: 'avoid', label: 'AVOID', val: stampAvoid, set: setStampAvoid },
+              { key: 'nomassage', label: 'No Massage', val: stampNoMassage, set: setStampNoMassage },
+              { key: 'allergy', label: 'Allergy Alert', val: stampAllergyAlert, set: setStampAllergyAlert },
             ].map((s) => (
               <button
                 key={s.key}
@@ -1554,7 +1478,7 @@ function PrescribeContent() {
                   markDirty();
                 }}
                 className={clsx(
-                  'p-2.5 rounded-[var(--r-control)] border text-left font-semibold cursor-pointer',
+                  'px-2.5 py-1 rounded-[var(--r-pill)] border text-[11px] font-semibold cursor-pointer',
                   s.val
                     ? 'bg-[var(--sage-100)] border-[var(--green-800)] text-[var(--green-900)]'
                     : 'bg-white border-[var(--line-soft)] text-[var(--text-muted)]'
@@ -1564,95 +1488,52 @@ function PrescribeContent() {
                 {s.label}
               </button>
             ))}
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="rx-followup-date" className="block text-xs font-semibold text-[var(--text-strong)] mb-1">
-                Follow-Up Date
-              </label>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {[
-                  { label: '+3 Days', days: 3 },
-                  { label: '+5 Days', days: 5 },
-                  { label: '+7 Days', days: 7 },
-                  { label: '+10 Days', days: 10 },
-                  { label: '+14 Days', days: 14 },
-                  { label: '+30 Days', days: 30 },
-                ].map((preset) => {
-                  const d = new Date();
-                  d.setDate(d.getDate() + preset.days);
-                  const y = d.getFullYear();
-                  const m = String(d.getMonth() + 1).padStart(2, '0');
-                  const day = String(d.getDate()).padStart(2, '0');
-                  const isoLocal = `${y}-${m}-${day}`;
-                  const active = followUpDate === isoLocal;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      disabled={isLocked}
-                      onClick={() => {
-                        setFollowUpDate(isoLocal);
-                        markDirty();
-                      }}
-                      className={clsx(
-                        'text-[11px] px-2.5 py-1 rounded-[var(--r-pill)] font-semibold border transition-colors cursor-pointer',
-                        active
-                          ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
-                          : 'bg-white text-[var(--text-muted)] border-[var(--line-soft)] hover:border-[var(--green-600)]'
-                      )}
-                    >
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <input
-                id="rx-followup-date"
-                type="date"
-                disabled={isLocked}
-                value={followUpDate}
-                onChange={(e) => {
-                  setFollowUpDate(e.target.value);
-                  markDirty();
-                }}
-                className="h-11 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-xs"
-              />
-            </div>
-            <Input
-              label="Follow-Up Instructions"
-              value={followUpInstructions}
+            <button
+              type="button"
+              onClick={() => setShowMoreNotes((v) => !v)}
+              className="px-2.5 py-1 rounded-[var(--r-pill)] border border-[var(--line-soft)] bg-[var(--bg-tile)] text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text-strong)] cursor-pointer"
+            >
+              {showMoreNotes ? 'Hide Notes' : '+ Restrictions / Footnote'}
+            </button>
+          </div>
+        </div>
+
+        {showMoreNotes && (
+          <div className="pt-2 border-t border-[var(--line-soft)] grid grid-cols-1 md:grid-cols-2 gap-3">
+            <Textarea
+              label="Activity Restrictions"
+              value={activityRestrictions}
               disabled={isLocked}
               onChange={(e) => {
-                setFollowUpInstructions(e.target.value);
+                setActivityRestrictions(e.target.value);
                 markDirty();
               }}
-              placeholder="e.g. Bring repeat X-ray / fasting blood sugar"
+              placeholder="Optional activity restrictions or limb care..."
+              rows={2}
+            />
+            <Input
+              label="Additional Footnote"
+              value={additionalNote}
+              disabled={isLocked}
+              onChange={(e) => {
+                setAdditionalNote(e.target.value);
+                markDirty();
+              }}
+              placeholder="Optional footnote on prescription..."
             />
           </div>
-
-          <Input
-            label="Additional Note (Optional)"
-            value={additionalNote}
-            disabled={isLocked}
-            onChange={(e) => {
-              setAdditionalNote(e.target.value);
-              markDirty();
-            }}
-            placeholder="Optional footnote on prescription..."
-          />
-        </div>
+        )}
       </Card>
 
-      {/* Clinical Safety Validation Summary (Blocking Errors vs Warnings) */}
-      {(validation.errors.length > 0 || validation.warnings.length > 0 || saveError) && (
-        <Card>
-          <div className="space-y-3 text-xs">
+      {/* Alerts & Validation Summary (Only Shown When Submitted Invalid or Critical Warning Exists) */}
+      {(saveError || (showValidationErrors && validation.errors.length > 0) || criticalWarnings.length > 0) && (
+        <Card className="!p-3">
+          <div className="space-y-2 text-xs">
             {saveError && (
-              <div className="p-3 rounded-[var(--r-control)] bg-red-50 border border-red-300 text-red-900 flex items-center justify-between gap-2">
+              <div className="p-2.5 rounded-[var(--r-control)] bg-red-50 border border-red-300 text-red-900 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <AlertTriangle size={16} className="shrink-0" />
+                  <AlertTriangle size={15} className="shrink-0" />
                   <span className="font-semibold">{saveError}</span>
                 </div>
                 <Button
@@ -1666,10 +1547,10 @@ function PrescribeContent() {
               </div>
             )}
 
-            {validation.errors.length > 0 && (
-              <div className="p-3 rounded-[var(--r-control)] bg-red-50 border border-red-200 space-y-1">
+            {showValidationErrors && validation.errors.length > 0 && (
+              <div className="p-2.5 rounded-[var(--r-control)] bg-red-50 border border-red-200 space-y-1">
                 <p className="font-bold text-red-900 flex items-center gap-1.5">
-                  <Lock size={14} /> Blocking Clinical Validation Errors ({validation.errors.length})
+                  <Lock size={13} /> Complete Required Fields ({validation.errors.length})
                 </p>
                 <ul className="list-disc list-inside text-red-800 space-y-0.5">
                   {validation.errors.map((e, i) => (
@@ -1679,13 +1560,13 @@ function PrescribeContent() {
               </div>
             )}
 
-            {validation.warnings.length > 0 && (
-              <div className="p-3 rounded-[var(--r-control)] bg-amber-50 border border-amber-200 space-y-2">
+            {criticalWarnings.length > 0 && (
+              <div className="p-2.5 rounded-[var(--r-control)] bg-amber-50 border border-amber-200 space-y-2">
                 <p className="font-bold text-amber-950 flex items-center gap-1.5">
-                  <AlertTriangle size={14} /> Clinical Warnings Requiring Doctor Review ({validation.warnings.length})
+                  <AlertTriangle size={13} /> Clinical Safety Alert ({criticalWarnings.length})
                 </p>
                 <ul className="list-disc list-inside text-amber-900 space-y-0.5">
-                  {validation.warnings.map((w, i) => (
+                  {criticalWarnings.map((w, i) => (
                     <li key={`${w.code}-${i}`}>{w.message}</li>
                   ))}
                 </ul>
@@ -1704,21 +1585,16 @@ function PrescribeContent() {
       )}
 
       {/* Fixed Bottom Action Bar */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] px-3 py-3 sm:p-4 pb-safe shadow-[var(--shadow-float)]">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
+      <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[var(--line-soft)] px-3 py-2.5 sm:p-3 pb-safe shadow-[var(--shadow-float)]">
+        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
           <div className="hidden sm:block text-xs text-[var(--text-muted)]">
             <strong className="text-[var(--text-strong)]">
               {token ? `Token #${String(token).padStart(2, '0')}` : uaid ? `UAID ${uaid}` : resolvedPatientName}
             </strong>{' '}
             · {items.length} meds · {labTests.length} tests
-            {validation.errors.length > 0 && (
-              <span className="text-red-700 font-semibold ml-2">
-                ({validation.errors.length} error{validation.errors.length > 1 ? 's' : ''} blocking finalisation)
-              </span>
-            )}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="grid grid-cols-2 sm:flex sm:items-center sm:flex-wrap sm:justify-end gap-1.5 sm:gap-2">
             <Button
               type="button"
               size="sm"
@@ -1726,6 +1602,7 @@ function PrescribeContent() {
               icon={<Save size={14} />}
               loading={isSaving}
               disabled={isSaving || isLocked}
+              className="w-full sm:w-auto"
               onClick={() => persistPrescription('draft')}
             >
               Save Draft
@@ -1736,6 +1613,7 @@ function PrescribeContent() {
               size="sm"
               variant="secondary"
               icon={<Eye size={14} />}
+              className="w-full sm:w-auto"
               onClick={() => setMode('preview')}
             >
               Preview Rx
@@ -1747,7 +1625,8 @@ function PrescribeContent() {
               variant="secondary"
               icon={<Printer size={14} />}
               loading={isSaving}
-              disabled={isSaving || !validation.validForFinalise || allergyOverrideMissing}
+              disabled={isSaving}
+              className="w-full sm:w-auto"
               onClick={() =>
                 persistPrescription(isAmending ? 'amended' : 'finalised', {
                   openPreview: true,
@@ -1764,12 +1643,13 @@ function PrescribeContent() {
               variant="primary"
               icon={<CheckCircle size={14} />}
               loading={isSaving}
-              disabled={isSaving || !validation.validForFinalise || allergyOverrideMissing}
+              disabled={isSaving}
+              className="w-full sm:w-auto"
               onClick={() =>
                 persistPrescription(isAmending ? 'amended' : 'finalised', { openPreview: true })
               }
             >
-              {isAmending ? 'Save Amendment' : 'Finalise Prescription'}
+              {isAmending ? 'Save Amendment' : 'Finalise Rx'}
             </Button>
           </div>
         </div>

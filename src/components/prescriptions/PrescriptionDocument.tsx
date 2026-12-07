@@ -116,9 +116,11 @@ export function PrescriptionDocument({
           <div className="text-[9px] text-gray-700">
             {dateStr} · {timeStr}
           </div>
-          <div className="text-[9px] font-medium">
-            Allergies: {allergyText}
-          </div>
+          {data.allergyStatus !== 'not_recorded' && (
+            <div className="text-[9px] font-medium">
+              Allergies: {allergyText}
+            </div>
+          )}
         </div>
 
         <div className="py-1.5 border-b border-dashed border-black text-[10px] avoid-break">
@@ -131,9 +133,7 @@ export function PrescriptionDocument({
 
         {data.diagnosis?.trim() && (
           <div className="py-1.5 border-b border-dashed border-black text-[10px] avoid-break">
-            <span className="font-bold uppercase">
-              {data.diagnosisType === 'confirmed' ? 'Confirmed Diagnosis: ' : 'Provisional Diagnosis: '}
-            </span>
+            <span className="font-bold uppercase">Diagnosis: </span>
             <span>{data.diagnosis}</span>
           </div>
         )}
@@ -196,8 +196,8 @@ export function PrescriptionDocument({
       id="printable-prescription"
       className={`bg-white text-slate-900 font-sans mx-auto shadow-md border border-gray-300 flex flex-col justify-between ${
         paperSize === 'A5'
-          ? 'paper-a5 w-full max-w-[148mm] min-h-[210mm] p-5 text-[10.5px]'
-          : 'paper-a4 w-full max-w-[210mm] min-h-[297mm] p-6 sm:p-8 text-xs'
+          ? 'paper-a5 w-full max-w-[148mm] min-h-0 sm:min-h-[210mm] print:min-h-[194mm] p-3.5 sm:p-5 print:p-5 text-[11px] sm:text-[10.5px]'
+          : 'paper-a4 w-full max-w-[210mm] min-h-0 sm:min-h-[297mm] print:min-h-[277mm] p-3.5 sm:p-6 md:p-8 print:p-6 text-xs'
       }`}
     >
       <style>{`@media print { ${pageCss} thead { display: table-header-group; } }`}</style>
@@ -253,8 +253,8 @@ export function PrescriptionDocument({
         </div>
 
         {/* 2. Patient & Consultation Metadata */}
-        <div className="mt-3 rounded border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-xs avoid-break">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1.5">
+        <div className="mt-3 rounded border border-slate-300 bg-slate-50/70 px-3 sm:px-3.5 py-2.5 text-xs avoid-break">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1.5">
             <div>
               <span className="text-slate-500">Patient: </span>
               <strong className="font-bold text-slate-900">{data.patientSnapshot.name}</strong>
@@ -292,16 +292,18 @@ export function PrescriptionDocument({
           </div>
         </div>
 
-        {/* 3. Explicit Allergy Status Banner */}
-        <div
-          className={`mt-2 rounded border px-3 py-1.5 text-[11px] avoid-break ${
-            data.allergyStatus === 'documented'
-              ? 'border-red-300 bg-red-50 text-red-900 font-semibold'
-              : 'border-slate-200 bg-slate-50 text-slate-700'
-          }`}
-        >
-          <strong>Allergy Status:</strong> {allergyText}
-        </div>
+        {/* 3. Explicit Allergy Status Banner (Shown When Recorded) */}
+        {data.allergyStatus !== 'not_recorded' && (
+          <div
+            className={`mt-2 rounded border px-3 py-1 text-[11px] avoid-break ${
+              data.allergyStatus === 'documented'
+                ? 'border-red-300 bg-red-50 text-red-900 font-semibold'
+                : 'border-slate-200 bg-slate-50 text-slate-700'
+            }`}
+          >
+            <strong>Allergy Status:</strong> {allergyText}
+          </div>
+        )}
 
         {/* 4. Optional Clinical Documentation Sections (Auto-Hidden When Empty) */}
         {(data.chiefComplaints?.trim() ||
@@ -330,11 +332,11 @@ export function PrescriptionDocument({
 
         {/* 5. Diagnosis (Only Displayed When Entered by Doctor — Never Placeholder) */}
         {data.diagnosis?.trim() && (
-          <div className="py-2.5 border-b border-slate-200 avoid-break">
-            <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mb-0.5">
-              {data.diagnosisType === 'confirmed' ? 'Confirmed Diagnosis' : 'Provisional Diagnosis'}
-            </p>
-            <p className="text-xs sm:text-[13px] font-bold text-slate-900">{data.diagnosis}</p>
+          <div className="py-2 border-b border-slate-200 avoid-break">
+            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mr-2">
+              Diagnosis:
+            </span>
+            <span className="text-xs sm:text-[13px] font-bold text-slate-900">{data.diagnosis}</span>
           </div>
         )}
 
@@ -348,53 +350,77 @@ export function PrescriptionDocument({
               </span>
             </div>
 
-            <table className="w-full border-collapse border border-slate-300 text-[11px]">
-              <thead className="bg-slate-100">
-                <tr>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[28%]">
-                    Medicine &amp; Strength
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[14%]">
-                    Prescribed Dose
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
-                    Frequency &amp; Timing
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
-                    Route / Instructions
-                  </th>
-                  <th className="border border-slate-300 px-2.5 py-2 text-right font-bold uppercase text-[10px] text-slate-700 w-[14%]">
-                    Duration
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, idx) => (
-                  <tr key={idx} className="avoid-break">
-                    <td className="border border-slate-200 px-2.5 py-2 align-top">
-                      <p className="font-bold text-slate-900 break-words leading-snug">
-                        {idx + 1}. {r.medicineAndStrength}
-                      </p>
-                      {r.secondaryMeta && (
-                        <p className="text-[10px] text-slate-500 mt-0.5 break-words">{r.secondaryMeta}</p>
-                      )}
-                    </td>
-                    <td className="border border-slate-200 px-2.5 py-2 align-top font-semibold text-slate-800 break-words">
-                      {r.prescribedDose}
-                    </td>
-                    <td className="border border-slate-200 px-2.5 py-2 align-top text-slate-800 break-words">
-                      {r.frequencyAndTiming}
-                    </td>
-                    <td className="border border-slate-200 px-2.5 py-2 align-top text-slate-700 break-words">
-                      {r.routeAndInstructions}
-                    </td>
-                    <td className="border border-slate-200 px-2.5 py-2 align-top text-right font-semibold text-slate-900">
+            {/* Mobile-Friendly Card View (Screen <640px only; hidden on print) */}
+            <div className="sm:hidden print:hidden space-y-2">
+              {rows.map((r, idx) => (
+                <div key={idx} className="rounded border border-slate-200 bg-slate-50/50 p-2.5 text-xs space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-bold text-slate-900 break-words leading-snug">
+                      {idx + 1}. {r.medicineAndStrength}
+                    </p>
+                    <span className="shrink-0 font-bold text-slate-900 bg-white px-1.5 py-0.5 rounded border border-slate-200 text-[10.5px]">
                       {r.duration}
-                    </td>
+                    </span>
+                  </div>
+                  {r.secondaryMeta && <p className="text-[10px] text-slate-500">{r.secondaryMeta}</p>}
+                  <p className="text-[11px] text-slate-800">
+                    <span className="font-semibold">{r.prescribedDose}</span> · {r.frequencyAndTiming}
+                  </p>
+                  <p className="text-[10.5px] text-slate-600">{r.routeAndInstructions}</p>
+                </div>
+              ))}
+            </div>
+
+            {/* Print & Desktop Structured 5-Column Rx Table */}
+            <div className="hidden sm:block print:block overflow-x-auto">
+              <table className="w-full border-collapse border border-slate-300 text-[11px]">
+                <thead className="bg-slate-100">
+                  <tr>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[28%]">
+                      Medicine &amp; Strength
+                    </th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[14%]">
+                      Prescribed Dose
+                    </th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
+                      Frequency &amp; Timing
+                    </th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
+                      Route / Instructions
+                    </th>
+                    <th className="border border-slate-300 px-2.5 py-2 text-right font-bold uppercase text-[10px] text-slate-700 w-[14%]">
+                      Duration
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rows.map((r, idx) => (
+                    <tr key={idx} className="avoid-break">
+                      <td className="border border-slate-200 px-2.5 py-2 align-top">
+                        <p className="font-bold text-slate-900 break-words leading-snug">
+                          {idx + 1}. {r.medicineAndStrength}
+                        </p>
+                        {r.secondaryMeta && (
+                          <p className="text-[10px] text-slate-500 mt-0.5 break-words">{r.secondaryMeta}</p>
+                        )}
+                      </td>
+                      <td className="border border-slate-200 px-2.5 py-2 align-top font-semibold text-slate-800 break-words">
+                        {r.prescribedDose}
+                      </td>
+                      <td className="border border-slate-200 px-2.5 py-2 align-top text-slate-800 break-words">
+                        {r.frequencyAndTiming}
+                      </td>
+                      <td className="border border-slate-200 px-2.5 py-2 align-top text-slate-700 break-words">
+                        {r.routeAndInstructions}
+                      </td>
+                      <td className="border border-slate-200 px-2.5 py-2 align-top text-right font-semibold text-slate-900">
+                        {r.duration}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

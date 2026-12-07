@@ -137,12 +137,12 @@ export function DoctorTemplatesModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Template name (e.g. Post-Op Knee Advice, Acute Sprain Protocol)"
-              className="sm:col-span-6 h-10 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-xs"
+              className="sm:col-span-6 h-10 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs"
             />
             <select
               value={templateType}
               onChange={(e) => setTemplateType(e.target.value as any)}
-              className="sm:col-span-3 h-10 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2 text-xs"
+              className="sm:col-span-3 h-10 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2 text-base sm:text-xs"
             >
               <option value="prescription">Full Rx Template</option>
               <option value="advice">Advice Template</option>
@@ -179,7 +179,7 @@ export function DoctorTemplatesModal({
             templates.map((tpl) => (
               <div
                 key={tpl.id}
-                className="flex items-center justify-between gap-2 rounded-[var(--r-tile)] border border-[var(--line-soft)] bg-white p-3"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-[var(--r-tile)] border border-[var(--line-soft)] bg-white p-3"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
