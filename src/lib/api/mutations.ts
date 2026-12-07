@@ -134,16 +134,13 @@ export async function registerPatientAndVisitAtomic(
         };
       }
     } else {
-      let generatedUhid = !params.forceNewPatient ? cleanUhid : undefined;
-      if (!generatedUhid) {
-        const { data: rpcUhid } = await supabase.rpc('generate_next_uhid');
-        if (typeof rpcUhid === 'string' && rpcUhid.trim()) {
-          generatedUhid = rpcUhid.trim();
-        } else {
-          const year = new Date().getFullYear();
-          const randHex = Math.floor(1000 + Math.random() * 9000);
-          generatedUhid = `RK-${year}-${randHex}`;
-        }
+      let generatedUhid: string | undefined;
+      const { data: rpcUhid } = await supabase.rpc('generate_next_uhid');
+      if (typeof rpcUhid === 'string' && rpcUhid.trim()) {
+        generatedUhid = rpcUhid.trim();
+      } else {
+        const randNum = Math.floor(1000 + Math.random() * 9000);
+        generatedUhid = `H-${randNum}`;
       }
       const newId = crypto.randomUUID();
       const baseInsert = {

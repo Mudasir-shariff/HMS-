@@ -1,10 +1,12 @@
 import type {
   AllergyStatus,
+  DosageFormCategory,
   PatientAllergyRecord,
   PrescriptionLifecycleStatus,
   PrescriptionRevisionRecord,
   PrescriptionTemplateRecord,
   StructuredPrescriptionPayload,
+  VerifiedMedicineProduct,
 } from './types';
 import type { Prescription } from '../types/database';
 
@@ -150,5 +152,46 @@ export async function deleteTemplateApi(id: string): Promise<void> {
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data?.error || 'Unable to delete template.');
+  }
+}
+
+export async function fetchSavedMedicinesApi(): Promise<VerifiedMedicineProduct[]> {
+  const response = await fetch('/api/medicines', {
+    method: 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data?.medicines)) return [];
+  return data.medicines;
+}
+
+export async function saveMedicineToDatabaseApi(input: {
+  displayName: string;
+  dosageForm: DosageFormCategory;
+  genericName?: string;
+  brandName?: string;
+}): Promise<{ medicine: VerifiedMedicineProduct; alreadyExisted?: boolean }> {
+  const response = await fetch('/api/medicines', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data?.medicine) {
+    throw new Error(data?.error || 'Unable to save medicine to database.');
+  }
+  return data;
+}
+
+export async function deleteSavedMedicineApi(id: string): Promise<void> {
+  const response = await fetch(`/api/medicines?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data?.error || 'Unable to delete medicine.');
   }
 }

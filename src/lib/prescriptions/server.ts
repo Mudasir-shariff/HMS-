@@ -7,20 +7,25 @@ import {
 } from '../auth/request-auth';
 import { computeDispensingQuantity } from './category-config';
 import { convertDbItemToStructured } from './formatting';
+import { parseMedicineAttributes, VERIFIED_FORMULARY } from './formulary';
 import { validatePrescriptionClinical } from './validation';
 export { convertDbItemToStructured };
 import {
+  CLINIC_DOSAGE_FORM_CATEGORIES,
   DOSAGE_FORM_CATEGORIES,
   DURATION_UNITS,
   FOOD_RELATION_OPTIONS,
   FREQUENCY_TYPES,
   type AllergyStatus,
+  type DosageFormCategory,
   type PatientAllergyRecord,
   type PrescriptionLifecycleStatus,
   type PrescriptionRevisionRecord,
   type PrescriptionTemplateRecord,
+  type StructuredFoodRelation,
   type StructuredMedicationItem,
   type StructuredPrescriptionPayload,
+  type VerifiedMedicineProduct,
 } from './types';
 import { generateUUID } from '../utils/quantity';
 import type { Prescription, UserRole } from '../types/database';
@@ -186,6 +191,7 @@ const memoryRxStore = new Map<string, Prescription>();
 const memoryRevisionsStore = new Map<string, PrescriptionRevisionRecord[]>();
 const memoryAllergiesStore = new Map<string, { status: AllergyStatus; records: PatientAllergyRecord[] }>();
 const memoryTemplatesStore = new Map<string, PrescriptionTemplateRecord>();
+const memoryMedicinesStore = new Map<string, VerifiedMedicineProduct>();
 const memoryIdempotencyIndex = new Map<string, string>();
 let memoryRxSeq = 1001;
 
@@ -878,4 +884,271 @@ export async function deleteDoctorTemplate(id: string, staff: AuthenticatedStaff
     return;
   }
   await db.from('prescription_templates').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+}
+
+// -----------------------------------------------------------------------------
+// Custom Hospital Medicine Catalog (permanent persistence in medicine_master + medicine_formulations)
+// -----------------------------------------------------------------------------
+
+export function canManageMedicineCatalog(role: UserRole): boolean {
+  return isDoctorRole(role) || role === 'admin';
+}
+
+function buildMedicineSlug(prefix: string, displayName: string, dosageForm: string): string {
+  const normalized = displayName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return `${prefix}-${dosageForm}-${normalized || 'med'}`;
+}
+
+function mapDbFormulationToProduct(row: Record<string, any>): VerifiedMedicineProduct {
+  const rawForm = String(row.dosage_form || 'tablet') as DosageFormCategory;
+  const dosageForm: DosageFormCategory = (CLINIC_DOSAGE_FORM_CATEGORIES as readonly string[]).includes(
+    rawForm
+  )
+    ? rawForm
+    : 'other';
+
+  const displayName = String(row.display_name || '');
+  const master = row.master && typeof row.master === 'object' ? row.master : null;
+  const parsed = parseMedicineAttributes(displayName, dosageForm, master?.generic_name);
+
+  return {
+    id: String(row.id),
+    genericName: String(master?.generic_name || parsed.genericName || displayName),
+    brandName: row.brand_name || undefined,
+    displayName,
+    dosageForm,
+    strengthValue: row.strength_value || parsed.strengthValue,
+    strengthUnit: row.strength_unit || parsed.strengthUnit,
+    volumeValue: row.volume_value || parsed.volumeValue,
+    volumeUnit: row.volume_unit || parsed.volumeUnit,
+    packUnit: row.pack_unit || parsed.packUnit,
+    activeIngredients:
+      Array.isArray(master?.active_ingredients) && master.active_ingredients.length > 0
+        ? master.active_ingredients
+        : parsed.activeIngredients,
+    allowedRoutes:
+      Array.isArray(row.allowed_routes) && row.allowed_routes.length > 0
+        ? row.allowed_routes
+        : parsed.allowedRoutes,
+    allowedFoodRelations:
+      Array.isArray(row.allowed_food_relations) && row.allowed_food_relations.length > 0
+        ? (row.allowed_food_relations as StructuredFoodRelation[])
+        : parsed.allowedFoodRelations,
+    drugClass: master?.drug_class || undefined,
+    isVerified: row.is_verified !== false,
+    isCustomDb: true,
+  };
+}
+
+/**
+ * Loads all active custom hospital formulary medicines saved in Supabase
+ * (or the local in-memory store when running tests without Supabase env vars).
+ */
+export async function listCustomFormularyMedicines(): Promise<VerifiedMedicineProduct[]> {
+  const db = getServerSupabase();
+  if (!db) {
+    return Array.from(memoryMedicinesStore.values()).reverse();
+  }
+
+  const res = await db
+    .from('medicine_formulations')
+    .select('*, master:medicine_master(generic_name, active_ingredients, drug_class)')
+    .is('deleted_at', null)
+    .eq('is_active', true)
+    .order('created_at', { ascending: false });
+
+  if (res.error) {
+    if (isMissingSchemaFeatureError(res.error)) return [];
+    throw new Error(res.error.message || 'Unable to load saved medicines.');
+  }
+
+  return Array.isArray(res.data) ? res.data.map(mapDbFormulationToProduct) : [];
+}
+
+/**
+ * Permanently adds (or reactivates) a medicine inside `medicine_master` + `medicine_formulations`.
+ */
+export async function saveFormularyMedicine(
+  input: {
+    displayName: string;
+    dosageForm: DosageFormCategory;
+    genericName?: string;
+    brandName?: string;
+  },
+  staff: AuthenticatedStaff
+): Promise<{ medicine: VerifiedMedicineProduct; alreadyExisted: boolean }> {
+  if (!canManageMedicineCatalog(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors or admins can add medicines to the catalog.');
+  }
+
+  const displayName = input.displayName.trim();
+  if (!displayName) {
+    throw new Error('Medicine name is required.');
+  }
+
+  const dosageForm: DosageFormCategory = (
+    CLINIC_DOSAGE_FORM_CATEGORIES as readonly string[]
+  ).includes(input.dosageForm)
+    ? input.dosageForm
+    : 'other';
+
+  const builtInMatch = VERIFIED_FORMULARY.find(
+    (m) =>
+      m.dosageForm === dosageForm &&
+      m.displayName.trim().toLowerCase() === displayName.toLowerCase()
+  );
+  if (builtInMatch) {
+    return { medicine: builtInMatch, alreadyExisted: true };
+  }
+
+  const parsed = parseMedicineAttributes(displayName, dosageForm, input.genericName);
+  const formulationSlug = buildMedicineSlug('custom-form', displayName, dosageForm);
+  const masterSlug = buildMedicineSlug('custom-master', parsed.genericName, dosageForm);
+  const db = getServerSupabase();
+  const nowIso = new Date().toISOString();
+
+  if (!db) {
+    const existing = Array.from(memoryMedicinesStore.values()).find(
+      (m) =>
+        m.dosageForm === dosageForm &&
+        m.displayName.trim().toLowerCase() === displayName.toLowerCase()
+    );
+    if (existing) {
+      return { medicine: existing, alreadyExisted: true };
+    }
+
+    const created: VerifiedMedicineProduct = {
+      id: generateUUID(),
+      genericName: parsed.genericName,
+      brandName: input.brandName?.trim() || undefined,
+      displayName,
+      dosageForm,
+      strengthValue: parsed.strengthValue,
+      strengthUnit: parsed.strengthUnit,
+      volumeValue: parsed.volumeValue,
+      volumeUnit: parsed.volumeUnit,
+      packUnit: parsed.packUnit,
+      activeIngredients: parsed.activeIngredients,
+      allowedRoutes: parsed.allowedRoutes,
+      allowedFoodRelations: parsed.allowedFoodRelations,
+      isVerified: true,
+      isCustomDb: true,
+    };
+    memoryMedicinesStore.set(created.id, created);
+    return { medicine: created, alreadyExisted: false };
+  }
+
+  const existingFormRes = await db
+    .from('medicine_formulations')
+    .select('*, master:medicine_master(generic_name, active_ingredients, drug_class)')
+    .eq('slug', formulationSlug)
+    .maybeSingle();
+
+  if (existingFormRes.error) {
+    if (isMissingSchemaFeatureError(existingFormRes.error)) {
+      throw new Error('Medicine catalog tables are not initialized in Supabase. Run supabase/schema.sql first.');
+    }
+    throw new Error(existingFormRes.error.message || 'Unable to check existing medicine catalog.');
+  }
+
+  if (existingFormRes.data && !existingFormRes.data.deleted_at && existingFormRes.data.is_active) {
+    return {
+      medicine: mapDbFormulationToProduct(existingFormRes.data),
+      alreadyExisted: true,
+    };
+  }
+
+  const masterUpsert = await db
+    .from('medicine_master')
+    .upsert(
+      {
+        slug: masterSlug,
+        generic_name: parsed.genericName,
+        active_ingredients: parsed.activeIngredients,
+        is_verified: true,
+        deleted_at: null,
+        updated_at: nowIso,
+      },
+      { onConflict: 'slug' }
+    )
+    .select('*')
+    .single();
+
+  if (masterUpsert.error || !masterUpsert.data) {
+    if (isMissingSchemaFeatureError(masterUpsert.error)) {
+      throw new Error('Medicine catalog tables are not initialized in Supabase. Run supabase/schema.sql first.');
+    }
+    throw new Error(masterUpsert.error?.message || 'Unable to save medicine master record.');
+  }
+
+  const formulationPayload = {
+    slug: formulationSlug,
+    master_id: masterUpsert.data.id,
+    brand_name: input.brandName?.trim() || null,
+    display_name: displayName,
+    dosage_form: dosageForm,
+    strength_value: parsed.strengthValue || null,
+    strength_unit: parsed.strengthUnit || null,
+    volume_value: parsed.volumeValue || null,
+    volume_unit: parsed.volumeUnit || null,
+    pack_unit: parsed.packUnit || null,
+    allowed_routes: parsed.allowedRoutes,
+    default_route: parsed.allowedRoutes[0] || null,
+    allowed_food_relations: parsed.allowedFoodRelations,
+    is_verified: true,
+    is_active: true,
+    deleted_at: null,
+    updated_at: nowIso,
+  };
+
+  const savedRes = existingFormRes.data
+    ? await db
+        .from('medicine_formulations')
+        .update(formulationPayload)
+        .eq('id', existingFormRes.data.id)
+        .select('*, master:medicine_master(generic_name, active_ingredients, drug_class)')
+        .single()
+    : await db
+        .from('medicine_formulations')
+        .insert({ ...formulationPayload, created_at: nowIso })
+        .select('*, master:medicine_master(generic_name, active_ingredients, drug_class)')
+        .single();
+
+  if (savedRes.error || !savedRes.data) {
+    throw new Error(savedRes.error?.message || 'Unable to save medicine formulation.');
+  }
+
+  return {
+    medicine: mapDbFormulationToProduct(savedRes.data),
+    alreadyExisted: false,
+  };
+}
+
+/**
+ * Soft-deletes a user-added formulary medicine from `medicine_formulations`.
+ */
+export async function deleteFormularyMedicine(id: string, staff: AuthenticatedStaff): Promise<void> {
+  if (!canManageMedicineCatalog(staff.role)) {
+    throw new Error('FORBIDDEN: Only authorised doctors or admins can delete saved medicines.');
+  }
+
+  const db = getServerSupabase();
+  if (!db) {
+    memoryMedicinesStore.delete(id);
+    return;
+  }
+
+  const res = await db
+    .from('medicine_formulations')
+    .update({ deleted_at: new Date().toISOString(), is_active: false })
+    .eq('id', id);
+
+  if (res.error && !isMissingSchemaFeatureError(res.error)) {
+    throw new Error(res.error.message || 'Unable to remove medicine.');
+  }
 }

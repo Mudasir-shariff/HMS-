@@ -38,15 +38,6 @@ export function validateMedicationItem(
     );
   }
 
-  if (cfg.requiresPrescribedDose && !item.prescribedDose?.trim()) {
-    addErr(
-      'MISSING_PRESCRIBED_DOSE',
-      `${itemName}: ${cfg.doseLabel} is required.`,
-      'prescribedDose',
-      `Enter ${cfg.doseLabel.toLowerCase()} (e.g. ${cfg.dosePlaceholder}).`
-    );
-  }
-
   if (item.prescribedDose?.trim() && !item.doseUnit?.trim()) {
     addErr('MISSING_DOSE_UNIT', `${itemName}: Measurement unit is required.`, 'doseUnit');
   } else if (item.doseUnit?.trim() && !cfg.allowedDoseUnits.includes(item.doseUnit) && item.dosageForm !== 'other') {

@@ -140,13 +140,6 @@ export function DynamicMedicationCard({
     } as Partial<StructuredMedicationItem>);
   }
 
-  const quickDoses =
-    item.dosageForm === 'tablet' || item.dosageForm === 'capsule'
-      ? ['0.5', '1', '2']
-      : item.dosageForm === 'syrup' || item.dosageForm === 'oral_suspension'
-      ? ['2.5', '5', '10', '15']
-      : ['1', '2'];
-
   const allAllowedFood = item.allowedFoodRelations || cfg.allowedFoodRelations;
   const visibleFoodOptions = useMemoFilterFood(allAllowedFood, item.foodRelation);
 
@@ -250,54 +243,8 @@ export function DynamicMedicationCard({
         </div>
       </div>
 
-      {/* Primary Row 1: Dose · Timing · Food (Stacked cleanly on mobile, inline on sm+) */}
+      {/* Primary Row 1: Timing · Food (Stacked cleanly on mobile, inline on sm+) */}
       <div className="pt-2 space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-2">
-        {/* Dose */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-1">
-          <span className="text-[11px] sm:text-[10.5px] font-semibold text-[var(--text-muted)]">Dose:</span>
-          {quickDoses.map((qd) => (
-            <button
-              key={qd}
-              type="button"
-              disabled={disabled}
-              onClick={() => patch({ prescribedDose: qd })}
-              className={clsx(
-                'px-2.5 py-1.5 sm:px-2 sm:py-1 min-h-[32px] sm:min-h-0 rounded border text-xs sm:text-[11px] font-semibold cursor-pointer transition-colors',
-                item.prescribedDose === qd
-                  ? 'bg-[var(--green-900)] border-[var(--green-900)] text-white'
-                  : 'bg-[var(--bg-tile)] border-[var(--line-soft)] text-[var(--text-body)] hover:border-[var(--green-600)]'
-              )}
-            >
-              {qd === '0.5' ? '½' : qd}
-            </button>
-          ))}
-          <input
-            type="text"
-            disabled={disabled}
-            value={item.prescribedDose}
-            onChange={(e) => patch({ prescribedDose: e.target.value })}
-            placeholder="Qty"
-            aria-label={cfg.doseLabel}
-            className={clsx(
-              'h-8 sm:h-7 w-14 sm:w-12 rounded border text-center px-1 text-base sm:text-xs font-semibold bg-white',
-              showErrors && !item.prescribedDose?.trim() ? 'border-red-400 bg-red-50/40' : 'border-[var(--line-soft)]'
-            )}
-          />
-          <select
-            disabled={disabled}
-            value={item.doseUnit}
-            onChange={(e) => patch({ doseUnit: e.target.value })}
-            aria-label="Dose unit"
-            className="h-8 sm:h-7 rounded border border-[var(--line-soft)] bg-white px-1.5 sm:px-1 text-base sm:text-[11px] text-[var(--text-muted)] max-w-full"
-          >
-            {cfg.allowedDoseUnits.map((u) => (
-              <option key={u} value={u}>
-                {u}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {/* Timing: Morning / Afternoon / Evening / Night / STAT / PRN */}
         <div className="flex items-center gap-1.5 sm:gap-1 flex-wrap">
           <span className="text-[11px] sm:text-[10.5px] font-semibold text-[var(--text-muted)]">When:</span>

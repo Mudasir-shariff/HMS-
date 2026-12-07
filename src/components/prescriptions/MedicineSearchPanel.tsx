@@ -1,11 +1,14 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Database, Plus, Search, Trash2, X } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Button, Dialog } from '@/components/ui';
 import { CATEGORY_CONFIG } from '@/lib/prescriptions/category-config';
-import { searchFormulary, VERIFIED_FORMULARY } from '@/lib/prescriptions/formulary';
+import {
+  mergeFormularyProducts,
+  searchFormulary,
+} from '@/lib/prescriptions/formulary';
 import {
   CLINIC_DOSAGE_FORM_CATEGORIES,
   type DosageFormCategory,
@@ -14,15 +17,25 @@ import {
 
 interface MedicineSearchPanelProps {
   addedDrugIds: string[];
+  savedCatalog?: VerifiedMedicineProduct[];
   onSelectProduct: (product: VerifiedMedicineProduct) => void;
   onAddCustom: (name: string, dosageForm: DosageFormCategory) => void;
+  onSaveToDatabase?: (input: {
+    displayName: string;
+    dosageForm: DosageFormCategory;
+    genericName?: string;
+  }) => Promise<VerifiedMedicineProduct>;
+  onDeleteFromDatabase?: (id: string) => Promise<void>;
   disabled?: boolean;
 }
 
 export function MedicineSearchPanel({
   addedDrugIds,
+  savedCatalog = [],
   onSelectProduct,
   onAddCustom,
+  onSaveToDatabase,
+  onDeleteFromDatabase,
   disabled = false,
 }: MedicineSearchPanelProps) {
   const [query, setQuery] = useState('');
@@ -33,13 +46,64 @@ export function MedicineSearchPanel({
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customForm, setCustomForm] = useState<DosageFormCategory>('tablet');
+  const [customGeneric, setCustomGeneric] = useState('');
+  const [savePermanently, setSavePermanently] = useState(true);
+  const [isSavingMed, setIsSavingMed] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [deletingMedId, setDeletingMedId] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const results = useMemo(
-    () => searchFormulary(query, categoryFilter).slice(0, 60),
-    [query, categoryFilter]
+  const mergedCatalog = useMemo(
+    () => mergeFormularyProducts(savedCatalog),
+    [savedCatalog]
   );
+
+  const results = useMemo(
+    () => searchFormulary(query, categoryFilter, '', savedCatalog).slice(0, 60),
+    [query, categoryFilter, savedCatalog]
+  );
+
+  function openAddMedicineModal(prefillName: string) {
+    setCustomName(prefillName);
+    setCustomGeneric('');
+    setSavePermanently(true);
+    setModalError(null);
+    if (categoryFilter !== 'all') setCustomForm(categoryFilter);
+    setShowCustomModal(true);
+  }
+
+  async function handleSaveMedicineSubmit() {
+    const cleanName = customName.trim();
+    if (!cleanName || isSavingMed) return;
+    setModalError(null);
+
+    if (savePermanently && onSaveToDatabase) {
+      setIsSavingMed(true);
+      try {
+        const saved = await onSaveToDatabase({
+          displayName: cleanName,
+          dosageForm: customForm,
+          genericName: customGeneric.trim() || undefined,
+        });
+        onSelectProduct(saved);
+        setCustomName('');
+        setCustomGeneric('');
+        setQuery('');
+        setShowCustomModal(false);
+      } catch (err: any) {
+        setModalError(err?.message || 'Unable to save medicine to database.');
+      } finally {
+        setIsSavingMed(false);
+      }
+      return;
+    }
+
+    onAddCustom(cleanName, customForm);
+    setCustomName('');
+    setCustomGeneric('');
+    setShowCustomModal(false);
+  }
 
   function handleSelect(product: VerifiedMedicineProduct) {
     const hadTextSearch = query.trim().length > 0;
@@ -54,11 +118,11 @@ export function MedicineSearchPanel({
 
   const categoryCounts = useMemo(() => {
     const counts = new Map<DosageFormCategory, number>();
-    for (const p of VERIFIED_FORMULARY) {
+    for (const p of mergedCatalog) {
       counts.set(p.dosageForm, (counts.get(p.dosageForm) || 0) + 1);
     }
     return counts;
-  }, []);
+  }, [mergedCatalog]);
 
   const visibleCategories = useMemo(
     () => CLINIC_DOSAGE_FORM_CATEGORIES.filter((c) => (categoryCounts.get(c) || 0) > 0),
@@ -83,7 +147,7 @@ export function MedicineSearchPanel({
               : 'bg-[var(--bg-tile)] text-[var(--text-strong)] border-[var(--line-soft)] hover:border-[var(--green-600)]'
           )}
         >
-          All ({VERIFIED_FORMULARY.length})
+          All ({mergedCatalog.length})
         </button>
         {visibleCategories.map((cat) => {
           const count = categoryCounts.get(cat) || 0;
@@ -178,13 +242,10 @@ export function MedicineSearchPanel({
             icon={<Plus size={13} />}
             disabled={disabled}
             className="shrink-0 h-11 sm:h-9 px-3"
-            onClick={() => {
-              setCustomName(query);
-              if (categoryFilter !== 'all') setCustomForm(categoryFilter);
-              setShowCustomModal(true);
-            }}
+            onClick={() => openAddMedicineModal(query)}
           >
-            Custom
+            <span className="sm:hidden">Add Med</span>
+            <span className="hidden sm:inline">Add Medicine</span>
           </Button>
         </div>
 
@@ -215,13 +276,11 @@ export function MedicineSearchPanel({
                     variant="secondary"
                     icon={<Plus size={13} />}
                     onClick={() => {
-                      setCustomName(query);
-                      if (categoryFilter !== 'all') setCustomForm(categoryFilter);
                       setOpen(false);
-                      setShowCustomModal(true);
+                      openAddMedicineModal(query);
                     }}
                   >
-                    Add &quot;{query || 'Custom Medicine'}&quot; as Custom
+                    Add &quot;{query || 'New Medicine'}&quot; to Database
                   </Button>
                 </div>
               ) : (
@@ -244,17 +303,44 @@ export function MedicineSearchPanel({
                         <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">
                           {CATEGORY_CONFIG[product.dosageForm].shortLabel}
                         </span>
+                        {product.isCustomDb && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 shrink-0">
+                            <Database size={9} /> Saved
+                          </span>
+                        )}
                       </div>
 
-                      {isAdded ? (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
-                          <Check size={11} /> Added
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--green-800)] bg-white px-2 py-0.5 rounded border border-[var(--line-soft)] shrink-0">
-                          <Plus size={11} /> Add
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {product.isCustomDb && onDeleteFromDatabase && (
+                          <button
+                            type="button"
+                            disabled={deletingMedId === product.id}
+                            aria-label={`Remove ${product.displayName} from database`}
+                            title="Remove from saved database"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              setDeletingMedId(product.id);
+                              try {
+                                await onDeleteFromDatabase(product.id);
+                              } finally {
+                                setDeletingMedId(null);
+                              }
+                            }}
+                            className="p-1.5 sm:p-1 rounded text-[var(--text-faint)] hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                        {isAdded ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 shrink-0">
+                            <Check size={11} /> Added
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--green-800)] bg-white px-2 py-0.5 rounded border border-[var(--line-soft)] shrink-0">
+                            <Plus size={11} /> Add
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -264,31 +350,37 @@ export function MedicineSearchPanel({
         )}
       </div>
 
-      {/* Custom Medication Dialog */}
+      {/* Add Medicine Dialog (Save permanently to DB + add to Rx) */}
       <Dialog
         open={showCustomModal}
-        onClose={() => setShowCustomModal(false)}
-        title="Add Custom Medication"
+        onClose={() => !isSavingMed && setShowCustomModal(false)}
+        title="Add Medicine"
         maxWidth="md"
       >
         <div className="space-y-3 text-xs">
           <div>
             <label htmlFor="custom-med-name" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
-              Medicine Name *
+              Medicine Name &amp; Strength *
             </label>
             <input
               id="custom-med-name"
               type="text"
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
-              placeholder="e.g. Tab. Amoxicillin 500mg"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && customName.trim() && !isSavingMed) {
+                  e.preventDefault();
+                  void handleSaveMedicineSubmit();
+                }
+              }}
+              placeholder="e.g. Tab. Amoxicillin 500mg or Crocin 650mg"
               className="h-11 sm:h-10 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
             />
           </div>
 
           <div>
             <label htmlFor="custom-med-form" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
-              Dosage Form *
+              Category / Dosage Form *
             </label>
             <select
               id="custom-med-form"
@@ -304,22 +396,67 @@ export function MedicineSearchPanel({
             </select>
           </div>
 
+          <div>
+            <label htmlFor="custom-med-generic" className="block text-[11px] font-semibold text-[var(--text-strong)] mb-1">
+              Generic / Composition (Optional)
+            </label>
+            <input
+              id="custom-med-generic"
+              type="text"
+              value={customGeneric}
+              onChange={(e) => setCustomGeneric(e.target.value)}
+              placeholder="e.g. Amoxicillin (auto-detected if left blank)"
+              className="h-11 sm:h-10 w-full rounded-[var(--r-control)] border border-[var(--line-soft)] px-3 text-base sm:text-xs"
+            />
+          </div>
+
+          {onSaveToDatabase && (
+            <label className="flex items-start gap-2.5 rounded-[var(--r-tile)] border border-[var(--line-soft)] bg-[var(--bg-tile)] px-3 py-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={savePermanently}
+                onChange={(e) => setSavePermanently(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-[var(--line-soft)] accent-[var(--green-800)]"
+              />
+              <span>
+                <span className="block text-xs font-semibold text-[var(--text-strong)]">
+                  Save permanently to hospital medicine database
+                </span>
+                <span className="block text-[11px] text-[var(--text-muted)]">
+                  Stays saved in the {CATEGORY_CONFIG[customForm].label} catalog for all future prescriptions.
+                </span>
+              </span>
+            </label>
+          )}
+
+          {modalError && (
+            <div className="rounded-[var(--r-tile)] border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+              {modalError}
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2 border-t border-[var(--line-soft)]">
-            <Button type="button" size="sm" variant="secondary" onClick={() => setShowCustomModal(false)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={isSavingMed}
+              onClick={() => setShowCustomModal(false)}
+            >
               Cancel
             </Button>
             <Button
               type="button"
               size="sm"
               variant="primary"
-              disabled={!customName.trim()}
-              onClick={() => {
-                onAddCustom(customName.trim(), customForm);
-                setCustomName('');
-                setShowCustomModal(false);
-              }}
+              disabled={!customName.trim() || isSavingMed}
+              onClick={() => void handleSaveMedicineSubmit()}
             >
-              Add to Prescription
+              {isSavingMed
+                ? 'Saving...'
+                : savePermanently && onSaveToDatabase
+                ? 'Save to DB & Add'
+                : 'Add to Prescription'}
             </Button>
           </div>
         </div>

@@ -42,6 +42,7 @@ export function PrescriptionDocument({
   });
 
   const rows = data.items.map(formatStructuredMedicationRow);
+  const showDoseColumn = data.items.some((it) => Boolean(it.prescribedDose?.trim()));
   const allergyText = formatAllergySummary(data.allergyStatus, data.allergies);
 
   const vitals = data.vitals || {};
@@ -171,7 +172,7 @@ export function PrescriptionDocument({
                     <span className="shrink-0">{r.duration}</span>
                   </div>
                   <div className="text-[9px] text-gray-700 pl-2">
-                    {r.prescribedDose} · {r.frequencyAndTiming} · {r.routeAndInstructions}
+                    {data.items[idx]?.prescribedDose?.trim() ? `${r.prescribedDose} · ` : ''}{r.frequencyAndTiming} · {r.routeAndInstructions}
                   </div>
                 </div>
               ))}
@@ -401,28 +402,35 @@ export function PrescriptionDocument({
                   </div>
                   {r.secondaryMeta && <p className="text-[10px] text-slate-500">{r.secondaryMeta}</p>}
                   <p className="text-[11px] text-slate-800">
-                    <span className="font-semibold">{r.prescribedDose}</span> · {r.frequencyAndTiming}
+                    {data.items[idx]?.prescribedDose?.trim() ? (
+                      <>
+                        <span className="font-semibold">{r.prescribedDose}</span> ·{' '}
+                      </>
+                    ) : null}
+                    {r.frequencyAndTiming}
                   </p>
                   <p className="text-[10.5px] text-slate-600">{r.routeAndInstructions}</p>
                 </div>
               ))}
             </div>
 
-            {/* Print & Desktop Structured 5-Column Rx Table */}
+            {/* Print & Desktop Structured Rx Table */}
             <div className="hidden sm:block print:block overflow-x-auto">
               <table className="w-full border-collapse border border-slate-300 text-[11px]">
                 <thead className="bg-slate-100">
                   <tr>
-                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[28%]">
+                    <th className={`border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 ${showDoseColumn ? 'w-[28%]' : 'w-[34%]'}`}>
                       Medicine &amp; Strength
                     </th>
-                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[14%]">
-                      Prescribed Dose
-                    </th>
-                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
+                    {showDoseColumn && (
+                      <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[14%]">
+                        Prescribed Dose
+                      </th>
+                    )}
+                    <th className={`border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 ${showDoseColumn ? 'w-[22%]' : 'w-[26%]'}`}>
                       Frequency &amp; Timing
                     </th>
-                    <th className="border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 w-[22%]">
+                    <th className={`border border-slate-300 px-2.5 py-2 text-left font-bold uppercase text-[10px] text-slate-700 ${showDoseColumn ? 'w-[22%]' : 'w-[26%]'}`}>
                       Route / Instructions
                     </th>
                     <th className="border border-slate-300 px-2.5 py-2 text-right font-bold uppercase text-[10px] text-slate-700 w-[14%]">
@@ -441,9 +449,11 @@ export function PrescriptionDocument({
                           <p className="text-[10px] text-slate-500 mt-0.5 break-words">{r.secondaryMeta}</p>
                         )}
                       </td>
-                      <td className="border border-slate-200 px-2.5 py-2 align-top font-semibold text-slate-800 break-words">
-                        {r.prescribedDose}
-                      </td>
+                      {showDoseColumn && (
+                        <td className="border border-slate-200 px-2.5 py-2 align-top font-semibold text-slate-800 break-words">
+                          {r.prescribedDose}
+                        </td>
+                      )}
                       <td className="border border-slate-200 px-2.5 py-2 align-top text-slate-800 break-words">
                         {r.frequencyAndTiming}
                       </td>

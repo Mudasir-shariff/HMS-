@@ -43,6 +43,7 @@ export function renderPrescriptionPrintHtml(
     : [];
 
   const rows = items.map(formatStructuredMedicationRow);
+  const showDoseColumn = items.some((it) => Boolean(it.prescribedDose?.trim()));
   const vitals = (rx.vitals || {}) as VitalsData;
   const vitalParts = [
     vitals.bp ? `BP: ${esc(vitals.bp)}` : '',
@@ -135,7 +136,7 @@ export function renderPrescriptionPrintHtml(
           <div class="med-name">${idx + 1}. ${esc(r.medicineAndStrength)}</div>
           ${r.secondaryMeta ? `<div class="med-meta">${esc(r.secondaryMeta)}</div>` : ''}
         </td>
-        <td>${esc(r.prescribedDose)}</td>
+        ${showDoseColumn ? `<td>${esc(r.prescribedDose)}</td>` : ''}
         <td>${esc(r.frequencyAndTiming)}</td>
         <td>${esc(r.routeAndInstructions)}</td>
         <td class="right">${esc(r.duration)}</td>
@@ -251,10 +252,10 @@ export function renderPrescriptionPrintHtml(
     <table>
       <thead>
         <tr>
-          <th style="width:28%;">Medicine &amp; Strength</th>
-          <th style="width:14%;">Prescribed Dose</th>
-          <th style="width:22%;">Frequency &amp; Timing</th>
-          <th style="width:22%;">Route / Instructions</th>
+          <th style="width:${showDoseColumn ? '28%' : '34%'};">Medicine &amp; Strength</th>
+          ${showDoseColumn ? '<th style="width:14%;">Prescribed Dose</th>' : ''}
+          <th style="width:${showDoseColumn ? '22%' : '26%'};">Frequency &amp; Timing</th>
+          <th style="width:${showDoseColumn ? '22%' : '26%'};">Route / Instructions</th>
           <th class="right" style="width:14%;">Duration</th>
         </tr>
       </thead>

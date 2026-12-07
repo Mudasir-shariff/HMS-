@@ -122,6 +122,7 @@ export interface VerifiedMedicineProduct {
   contraindicationNote?: string;
   maxDailyNote?: string;
   isVerified: boolean;
+  isCustomDb?: boolean;
 }
 
 export interface StructuredMedicationItem {

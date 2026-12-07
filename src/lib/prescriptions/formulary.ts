@@ -131,6 +131,58 @@ function inferInjectionRoutesFromLegacy(med: ClinicalMedicine): string[] {
   return CATEGORY_CONFIG.injection.allowedRoutes;
 }
 
+export function parseMedicineAttributes(
+  displayName: string,
+  dosageForm: DosageFormCategory,
+  genericNameOverride?: string
+): {
+  genericName: string;
+  strengthValue?: string;
+  strengthUnit?: string;
+  volumeValue?: string;
+  volumeUnit?: string;
+  packUnit: string;
+  activeIngredients: string[];
+  allowedRoutes: string[];
+  allowedFoodRelations: VerifiedMedicineProduct['allowedFoodRelations'];
+} {
+  const cfg = CATEGORY_CONFIG[dosageForm] || CATEGORY_CONFIG.other;
+  const parsedStrength = inferStrength(displayName);
+  const parsedVolume = inferVolume(displayName);
+
+  const allowedRoutes =
+    dosageForm === 'injection'
+      ? inferInjectionRoutesFromLegacy({
+          id: '',
+          name: displayName,
+          drug_type: 'injection',
+          unit: cfg.dispensingUnit,
+          defaultRoute: displayName,
+        })
+      : dosageForm === 'tablet' || dosageForm === 'capsule' || dosageForm === 'syrup' || dosageForm === 'sachet'
+      ? ['Oral']
+      : cfg.allowedRoutes;
+
+  const cleanGeneric =
+    genericNameOverride?.trim() ||
+    displayName.replace(/^(Inj\.|Tab\.|Cap\.|Syr\.|Syrup)\s+/i, '').replace(/\([^)]*\)/g, '').trim() ||
+    displayName.trim();
+
+  return {
+    genericName: cleanGeneric,
+    strengthValue: parsedStrength.value,
+    strengthUnit: parsedStrength.unit,
+    volumeValue: parsedVolume.value,
+    volumeUnit: parsedVolume.unit,
+    packUnit: cfg.dispensingUnit,
+    activeIngredients: inferBaseIngredients(
+      genericNameOverride?.trim() ? `${cleanGeneric} ${displayName}` : displayName
+    ),
+    allowedRoutes,
+    allowedFoodRelations: cfg.supportsFoodTiming ? ORAL_ALL : ['not_applicable'],
+  };
+}
+
 function convertLegacyMedicine(med: ClinicalMedicine): VerifiedMedicineProduct {
   const rule = ENRICHMENTS[med.id];
   const form: DosageFormCategory =
@@ -141,39 +193,25 @@ function convertLegacyMedicine(med: ClinicalMedicine): VerifiedMedicineProduct {
       ? 'inhaler'
       : (med.drug_type as DosageFormCategory));
 
-  const cfg = CATEGORY_CONFIG[form] || CATEGORY_CONFIG.other;
-  const parsedStrength = inferStrength(med.name);
-  const parsedVolume = inferVolume(med.name);
-
-  let allowedRoutes = rule?.allowedRoutes;
-  if (!allowedRoutes) {
-    if (form === 'injection') {
-      allowedRoutes = inferInjectionRoutesFromLegacy(med);
-    } else if (form === 'tablet' || form === 'capsule' || form === 'syrup' || form === 'sachet') {
-      allowedRoutes = ['Oral'];
-    } else {
-      allowedRoutes = cfg.allowedRoutes;
-    }
-  }
+  const parsed = parseMedicineAttributes(med.name, form, rule?.genericName);
+  const allowedRoutes =
+    rule?.allowedRoutes ||
+    (form === 'injection' ? inferInjectionRoutesFromLegacy(med) : parsed.allowedRoutes);
 
   return {
     id: med.id,
-    genericName:
-      rule?.genericName ||
-      med.name.replace(/^(Inj\.|Tab\.|Syrup)\s+/i, '').replace(/\([^)]*\)/g, '').trim(),
+    genericName: parsed.genericName,
     brandName: rule?.brandName,
     displayName: med.name,
     dosageForm: form,
-    strengthValue: rule?.strengthValue || parsedStrength.value,
-    strengthUnit: rule?.strengthUnit || parsedStrength.unit,
-    volumeValue: rule?.volumeValue || parsedVolume.value,
-    volumeUnit: rule?.volumeUnit || parsedVolume.unit,
-    packUnit: med.unit || cfg.dispensingUnit,
-    activeIngredients: rule?.activeIngredients || inferBaseIngredients(med.name),
+    strengthValue: rule?.strengthValue || parsed.strengthValue,
+    strengthUnit: rule?.strengthUnit || parsed.strengthUnit,
+    volumeValue: rule?.volumeValue || parsed.volumeValue,
+    volumeUnit: rule?.volumeUnit || parsed.volumeUnit,
+    packUnit: med.unit || parsed.packUnit,
+    activeIngredients: rule?.activeIngredients || parsed.activeIngredients,
     allowedRoutes,
-    allowedFoodRelations:
-      rule?.allowedFoodRelations ||
-      (cfg.supportsFoodTiming ? ORAL_ALL : ['not_applicable']),
+    allowedFoodRelations: rule?.allowedFoodRelations || parsed.allowedFoodRelations,
     drugClass: rule?.drugClass,
     maxDailyNote: rule?.maxDailyNote,
     isVerified: true,
@@ -183,15 +221,31 @@ function convertLegacyMedicine(med: ClinicalMedicine): VerifiedMedicineProduct {
 export const VERIFIED_FORMULARY: VerifiedMedicineProduct[] =
   CLINICAL_MEDICINES.map(convertLegacyMedicine);
 
+export function mergeFormularyProducts(
+  extraProducts: VerifiedMedicineProduct[] = []
+): VerifiedMedicineProduct[] {
+  if (!extraProducts || extraProducts.length === 0) return VERIFIED_FORMULARY;
+  const seen = new Set<string>();
+  const merged: VerifiedMedicineProduct[] = [];
+  for (const item of [...extraProducts, ...VERIFIED_FORMULARY]) {
+    const key = `${item.dosageForm}::${item.displayName.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
 export function searchFormulary(
   query: string,
   categoryFilter: DosageFormCategory | 'all' = 'all',
-  strengthFilter = ''
+  strengthFilter = '',
+  extraProducts: VerifiedMedicineProduct[] = []
 ): VerifiedMedicineProduct[] {
   const q = query.trim().toLowerCase();
   const sQ = strengthFilter.trim().toLowerCase();
 
-  return VERIFIED_FORMULARY.filter((item) => {
+  return mergeFormularyProducts(extraProducts).filter((item) => {
     if (categoryFilter !== 'all' && item.dosageForm !== categoryFilter) {
       return false;
     }

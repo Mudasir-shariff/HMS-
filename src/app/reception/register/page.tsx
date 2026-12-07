@@ -12,6 +12,8 @@ import {
   Loader2,
   Users,
   UserPlus,
+  Sparkles,
+  Search,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Card, Button, Input, Select, Checkbox, Textarea, useToast } from '@/components/ui';
@@ -83,6 +85,7 @@ export default function RegisterPatientPage() {
   const [lookupStatus, setLookupStatus] = useState<LookupStatus>('idle');
   const [lookupError, setLookupError] = useState('');
   const [forceNewPatient, setForceNewPatient] = useState(false);
+  const [uhidMode, setUhidMode] = useState<'auto' | 'lookup'>('auto');
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState('');
@@ -111,6 +114,7 @@ export default function RegisterPatientPage() {
     setMatchedPatient(null);
     setMatchingPatients([]);
     setForceNewPatient(false);
+    setUhidMode('auto');
     setLookupStatus('idle');
     setLookupError('');
     setErrors({});
@@ -170,6 +174,7 @@ export default function RegisterPatientPage() {
   const switchToNewRegistration = useCallback(() => {
     setForceNewPatient(true);
     setMatchedPatient(null);
+    setUhidMode('auto');
     setLookupStatus('new');
     setForm((prev) => ({
       ...prev,
@@ -360,7 +365,7 @@ export default function RegisterPatientPage() {
         hasBP: form.hasBP,
         hasSugar: form.hasSugar,
         otherConditions: form.hasOther ? form.otherCondition.trim() : undefined,
-        uhid: matchedPatient?.uhid || (!forceNewPatient ? form.uhidLookup.trim() || undefined : undefined),
+        uhid: matchedPatient?.uhid || (!forceNewPatient && uhidMode === 'lookup' ? form.uhidLookup.trim() || undefined : undefined),
         forceNewPatient: forceNewPatient || (!matchedPatient && matchingPatients.length > 0),
       });
 
@@ -692,7 +697,7 @@ export default function RegisterPatientPage() {
                     1. Patient Identification &amp; Demographics
                   </h3>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    Enter 10-digit phone or UHID to check existing records automatically.
+                    Enter 10-digit mobile number to look up existing patients. New Hospital IDs (UHID) auto-generate automatically.
                   </p>
                 </div>
               </div>
@@ -712,13 +717,84 @@ export default function RegisterPatientPage() {
                   hint="Auto-lookup runs after 10 digits"
                 />
 
-                <Input
-                  label="UHID Lookup (Optional)"
-                  placeholder="e.g. RK-2026-1001"
-                  value={form.uhidLookup}
-                  onChange={(e) => update('uhidLookup', e.target.value.toUpperCase())}
-                  hint="Lookup directly by Hospital ID"
-                />
+                {uhidMode === 'lookup' && !matchedPatient ? (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="uhid-lookup-input" className="text-[13px] font-medium text-[var(--text-strong)]">
+                        UHID Lookup
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUhidMode('auto');
+                          update('uhidLookup', '');
+                        }}
+                        className="text-[11px] font-semibold text-[var(--green-800)] hover:underline cursor-pointer"
+                      >
+                        Back to Auto-Generate
+                      </button>
+                    </div>
+                    <input
+                      id="uhid-lookup-input"
+                      type="text"
+                      placeholder="Enter existing UHID (e.g. H-1001)"
+                      value={form.uhidLookup}
+                      onChange={(e) => update('uhidLookup', e.target.value.toUpperCase())}
+                      className="h-11 w-full rounded-[var(--r-control)] bg-white px-3 text-base sm:text-sm text-[var(--text-strong)] font-mono border border-[var(--line-soft)] shadow-2xs focus:outline-none focus:ring-2 focus:border-[var(--green-600)] focus:ring-[rgba(13,148,136,0.25)]"
+                    />
+                    <p className="text-xs text-[var(--text-muted)]">
+                      Enter existing Hospital ID to load patient details
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-[var(--text-strong)]">
+                        Hospital ID (UHID)
+                      </span>
+                      {!matchedPatient && (
+                        <button
+                          type="button"
+                          onClick={() => setUhidMode('lookup')}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--green-800)] hover:underline cursor-pointer"
+                        >
+                          <Search size={11} />
+                          <span>Lookup Existing</span>
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      aria-live="polite"
+                      className="h-11 w-full rounded-[var(--r-control)] bg-[var(--bg-tile)] border border-[var(--line-soft)] px-3 flex items-center justify-between gap-2"
+                    >
+                      {matchedPatient ? (
+                        <>
+                          <span className="font-mono text-sm font-bold text-[var(--green-900)]">
+                            {matchedPatient.uhid}
+                          </span>
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--success-bg)] text-[var(--success-text)] border border-[var(--success-border)]">
+                            Existing UHID
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-xs sm:text-sm font-semibold text-[var(--text-strong)] flex items-center gap-1.5 min-w-0 truncate">
+                            <Sparkles size={14} className="text-[var(--green-700)] shrink-0" />
+                            <span>Auto-Generated (H-XXXX)</span>
+                          </span>
+                          <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-[var(--sage-100)] text-[var(--green-900)] border border-[var(--sage-200)] shrink-0">
+                            AUTO
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {matchedPatient
+                        ? 'Returning patient UHID preserved automatically'
+                        : 'Unique Hospital ID is assigned automatically on registration'}
+                    </p>
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <Input

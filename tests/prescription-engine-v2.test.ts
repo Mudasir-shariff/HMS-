@@ -14,7 +14,10 @@ import {
 import { renderPrescriptionPrintHtml } from '../src/lib/prescriptions/pdf-html';
 import {
   cancelFinalisedPrescription,
+  deleteFormularyMedicine,
   getPrescriptionById,
+  listCustomFormularyMedicines,
+  saveFormularyMedicine,
   savePrescriptionOnServer,
   type AuthenticatedStaff,
 } from '../src/lib/prescriptions/server';
@@ -456,5 +459,70 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(formatFrequencyAndTiming({ ...base, morning: false, afternoon: true, evening: false, night: true })).toBe('Afternoon & Night · After food');
     expect(formatFrequencyAndTiming({ ...base, morning: true, afternoon: true, evening: false, night: true })).toBe('Morning, Afternoon & Night · After food');
     expect(formatFrequencyAndTiming({ ...base, morning: true, afternoon: true, evening: true, night: true })).toBe('Morning, Afternoon, Evening & Night · After food');
+  });
+
+  it('allows finalising prescriptions without prescribedDose and omits the dose column in print HTML', async () => {
+    const product = searchFormulary('Paracetamol', 'tablet')[0];
+    const tab = {
+      ...createMedicationFromProduct(product, 0),
+      prescribedDose: '',
+      morning: true,
+      night: true,
+      foodRelation: 'after_food' as const,
+      durationValue: 3,
+    };
+
+    const payload = makeBasePayload([tab]);
+    const valRes = validatePrescriptionClinical(payload);
+    expect(valRes.validForFinalise).toBe(true);
+    expect(valRes.errors).toHaveLength(0);
+
+    const saved = await savePrescriptionOnServer(payload, SYNTHETIC_DOCTOR);
+    const htmlWithoutDose = renderPrescriptionPrintHtml(saved.prescription, { paperSize: 'A4' });
+    expect(htmlWithoutDose).not.toContain('Prescribed Dose');
+    expect(htmlWithoutDose).not.toContain('As directed');
+
+    const withDosePayload = makeBasePayload([{ ...tab, prescribedDose: '1', doseUnit: 'tablet' }]);
+    const savedWithDose = await savePrescriptionOnServer(withDosePayload, SYNTHETIC_DOCTOR);
+    const htmlWithDose = renderPrescriptionPrintHtml(savedWithDose.prescription, { paperSize: 'A4' });
+    expect(htmlWithDose).toContain('Prescribed Dose');
+  });
+
+  it('saves, deduplicates, searches, and deletes permanent custom catalog medicines with role guards', async () => {
+    await expect(
+      saveFormularyMedicine(
+        { displayName: 'Tab. Montair LC 10mg', dosageForm: 'tablet' },
+        SYNTHETIC_RECEPTIONIST
+      )
+    ).rejects.toThrow(/FORBIDDEN/);
+
+    const first = await saveFormularyMedicine(
+      {
+        displayName: 'Tab. Montair LC 10mg',
+        dosageForm: 'tablet',
+        genericName: 'Montelukast + Levocetirizine',
+      },
+      SYNTHETIC_DOCTOR
+    );
+    expect(first.alreadyExisted).toBe(false);
+    expect(first.medicine.isCustomDb).toBe(true);
+    expect(first.medicine.dosageForm).toBe('tablet');
+
+    const duplicate = await saveFormularyMedicine(
+      { displayName: 'Tab. Montair LC 10mg', dosageForm: 'tablet' },
+      SYNTHETIC_DOCTOR
+    );
+    expect(duplicate.alreadyExisted).toBe(true);
+    expect(duplicate.medicine.id).toBe(first.medicine.id);
+
+    const savedList = await listCustomFormularyMedicines();
+    expect(savedList.some((m) => m.id === first.medicine.id)).toBe(true);
+
+    const searchHits = searchFormulary('Montair', 'tablet', '', savedList);
+    expect(searchHits.some((m) => m.id === first.medicine.id)).toBe(true);
+
+    await deleteFormularyMedicine(first.medicine.id, SYNTHETIC_DOCTOR);
+    const afterDelete = await listCustomFormularyMedicines();
+    expect(afterDelete.some((m) => m.id === first.medicine.id)).toBe(false);
   });
 });

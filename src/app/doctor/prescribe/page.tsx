@@ -48,10 +48,13 @@ import {
 import { convertDbItemToStructured, formatStructuredMedicationRow } from '@/lib/prescriptions/formatting';
 import { validatePrescriptionClinical } from '@/lib/prescriptions/validation';
 import {
+  deleteSavedMedicineApi,
   deleteTemplateApi,
   fetchPatientAllergiesApi,
+  fetchSavedMedicinesApi,
   fetchTemplatesApi,
   lifecyclePrescriptionApi,
+  saveMedicineToDatabaseApi,
   savePatientAllergiesApi,
   savePrescriptionApi,
   saveTemplateApi,
@@ -278,6 +281,7 @@ function PrescribeContent() {
   const [showPreviousRxModal, setShowPreviousRxModal] = useState(false);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
   const [templates, setTemplates] = useState<PrescriptionTemplateRecord[]>([]);
+  const [savedMedicines, setSavedMedicines] = useState<VerifiedMedicineProduct[]>([]);
   const [showAmendDialog, setShowAmendDialog] = useState(false);
   const [pendingAmendReason, setPendingAmendReason] = useState('');
   const [showCancelDialog, setShowCancelDialog] = useState(false);
@@ -331,6 +335,7 @@ function PrescribeContent() {
   useEffect(() => {
     if (user?.role === 'doctor') {
       void fetchTemplatesApi().then(setTemplates);
+      void fetchSavedMedicinesApi().then(setSavedMedicines);
     }
   }, [user?.role]);
 
@@ -608,6 +613,30 @@ function PrescribeContent() {
     markDirty();
   }
 
+  async function handleSaveMedicineToDatabase(input: {
+    displayName: string;
+    dosageForm: DosageFormCategory;
+    genericName?: string;
+  }): Promise<VerifiedMedicineProduct> {
+    const res = await saveMedicineToDatabaseApi(input);
+    const saved = res.medicine;
+    if (saved.isCustomDb) {
+      setSavedMedicines((prev) => [saved, ...prev.filter((m) => m.id !== saved.id)]);
+    }
+    toast.success(
+      res.alreadyExisted
+        ? `${saved.displayName} is already in the database — added to prescription.`
+        : `${saved.displayName} saved permanently to medicine database.`
+    );
+    return saved;
+  }
+
+  async function handleDeleteSavedMedicine(id: string): Promise<void> {
+    await deleteSavedMedicineApi(id);
+    setSavedMedicines((prev) => prev.filter((m) => m.id !== id));
+    toast.success('Removed saved medicine from database.');
+  }
+
   function moveItem(index: number, delta: -1 | 1) {
     setItems((prev) => {
       const target = index + delta;
@@ -786,7 +815,8 @@ function PrescribeContent() {
           items
             .map((it, idx) => {
               const row = formatStructuredMedicationRow(it);
-              return `${idx + 1}. ${row.medicineAndStrength} — ${row.prescribedDose} · ${row.frequencyAndTiming} · ${row.routeAndInstructions} · ${row.duration}`;
+              const dosePrefix = it.prescribedDose?.trim() ? `${row.prescribedDose} · ` : '';
+              return `${idx + 1}. ${row.medicineAndStrength} — ${dosePrefix}${row.frequencyAndTiming} · ${row.routeAndInstructions} · ${row.duration}`;
             })
             .join('\n')
           : '',
@@ -1270,8 +1300,11 @@ function PrescribeContent() {
         {!isLocked && (
           <MedicineSearchPanel
             addedDrugIds={items.map((i) => i.drugId || '').filter(Boolean)}
+            savedCatalog={savedMedicines}
             onSelectProduct={handleSelectProduct}
             onAddCustom={handleAddCustom}
+            onSaveToDatabase={handleSaveMedicineToDatabase}
+            onDeleteFromDatabase={handleDeleteSavedMedicine}
             disabled={isLocked}
           />
         )}
