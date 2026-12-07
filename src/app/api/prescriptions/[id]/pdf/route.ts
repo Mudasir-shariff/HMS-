@@ -7,6 +7,7 @@ import {
   getServerSupabase,
 } from '@/lib/prescriptions/server';
 import { renderPrescriptionPrintHtml } from '@/lib/prescriptions/pdf-html';
+import { resolveClinicBranding } from '@/lib/clinic-branding';
 import type { PrescriptionLifecycleStatus } from '@/lib/prescriptions/types';
 
 const IdSchema = z.string().uuid('Invalid prescription ID');
@@ -47,14 +48,14 @@ export async function GET(
     paperParam === 'A5' || paperParam === 'thermal' ? paperParam : 'A4';
   const autoPrint = request.nextUrl.searchParams.get('print') === '1';
 
+  const branding = resolveClinicBranding(hospitalSettings);
   const html = renderPrescriptionPrintHtml(prescription, {
     paperSize,
-    hospitalName: hospitalSettings?.hospital_name || 'RADHAKRISHNA HOSPITAL',
-    hospitalSubtitle: hospitalSettings?.prescription_header || 'MULTISPECIALITY CARE',
-    hospitalAddress:
-      hospitalSettings?.address ||
-      'Ward No. 10, Near Rama Mandir Road, NR Extension, Chintamani, Karnataka',
-    hospitalPhone: hospitalSettings?.phone || '',
+    hospitalName: branding.hospitalName,
+    hospitalSubtitle: branding.subtitle,
+    hospitalAddress: branding.address,
+    hospitalPhone: branding.phone,
+    hospitalEmail: branding.email,
     autoPrint,
   });
 

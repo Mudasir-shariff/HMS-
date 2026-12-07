@@ -4,6 +4,7 @@ import {
   formatAllergySummary,
   formatStructuredMedicationRow,
 } from '@/lib/prescriptions/formatting';
+import { CLINIC_BRANDING, resolveClinicBranding } from '@/lib/clinic-branding';
 import { formatClinicDateTime } from '@/lib/utils/date';
 import type { StructuredPrescriptionPayload } from '@/lib/prescriptions/types';
 
@@ -14,6 +15,7 @@ interface PrescriptionDocumentProps {
   hospitalHeader?: string;
   hospitalAddress?: string;
   hospitalPhone?: string;
+  hospitalEmail?: string;
   issuedAt?: string;
   token?: string | number;
 }
@@ -21,12 +23,20 @@ interface PrescriptionDocumentProps {
 export function PrescriptionDocument({
   data,
   paperSize,
-  hospitalName = 'RADHAKRISHNA HOSPITAL',
-  hospitalHeader = 'MULTISPECIALITY CARE',
-  hospitalAddress = 'Ward No. 10, Near Rama Mandir Road, NR Extension, Chintamani, Karnataka',
-  hospitalPhone = '',
+  hospitalName,
+  hospitalHeader,
+  hospitalAddress,
+  hospitalPhone,
+  hospitalEmail,
   issuedAt,
 }: PrescriptionDocumentProps) {
+  const branding = resolveClinicBranding({
+    hospital_name: hospitalName,
+    prescription_header: hospitalHeader,
+    address: hospitalAddress,
+    phone: hospitalPhone,
+    email: hospitalEmail,
+  });
   const { dateStr, timeStr } = formatClinicDateTime(issuedAt);
 
   const rows = data.items.map(formatStructuredMedicationRow);
@@ -102,13 +112,15 @@ export function PrescriptionDocument({
               RK
             </span>
             <div className="text-left min-w-0">
-              <h1 className="font-bold text-sm uppercase leading-tight">{hospitalName}</h1>
-              <p className="text-[9px] font-semibold uppercase tracking-wider">{hospitalHeader}</p>
+              <h1 className="font-bold text-sm uppercase leading-tight">{branding.hospitalName}</h1>
+              <p className="text-[8.5px] font-bold uppercase tracking-wider leading-tight">{branding.subtitle}</p>
             </div>
           </div>
           <div className="text-center space-y-0.5">
-            {hospitalAddress && <p className="text-[8.5px] text-gray-700">{hospitalAddress}</p>}
-            {hospitalPhone && <p className="text-[8.5px] text-gray-700">Ph: {hospitalPhone}</p>}
+            <p className="text-[8.5px] text-gray-700 leading-snug">{branding.address}</p>
+            <p className="text-[8.5px] text-gray-700 font-semibold">
+              M: {branding.phone} · {branding.email}
+            </p>
             <p className="text-[10px] font-bold uppercase pt-1 border-t border-dotted border-gray-400">
               OPD PRESCRIPTION {data.status !== 'finalised' ? `(${data.status.toUpperCase()})` : ''}
             </p>
@@ -197,6 +209,20 @@ export function PrescriptionDocument({
           <div className="h-5 border-b border-gray-400 w-28 mx-auto mb-1" />
           <p className="font-bold">{data.doctorSnapshot.fullName}</p>
           <p className="text-[8.5px] text-gray-600">Doctor&apos;s Signature / Seal</p>
+          <div className="flex flex-col items-center mt-2">
+            <span className="text-[7px] font-bold uppercase tracking-wider text-gray-700 mb-0.5">
+              Scan for Location
+            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/location-qr.png"
+              alt="Scan for Hospital Location"
+              className="w-12 h-12 object-contain"
+            />
+          </div>
+          <p className="text-[8px] font-bold uppercase mt-1.5 pt-1 border-t border-dotted border-gray-400">
+            {CLINIC_BRANDING.cashlessTitle} · {CLINIC_BRANDING.schemeLine}
+          </p>
         </div>
       </div>
     );
@@ -232,50 +258,75 @@ export function PrescriptionDocument({
             </span>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-[22px] font-extrabold tracking-tight text-[#0f5132] uppercase leading-tight">
-                {hospitalName}
+                {branding.hospitalName}
               </h1>
-              <p className="text-[11px] font-bold tracking-[0.16em] text-slate-700 uppercase mt-0.5">
-                {hospitalHeader}
+              <p className="text-[11px] font-bold tracking-[0.08em] text-slate-800 uppercase mt-0.5">
+                {branding.subtitle}
               </p>
-              {hospitalAddress && (
-                <p className="text-[11px] text-slate-600 mt-1 max-w-md leading-snug">{hospitalAddress}</p>
-              )}
-              {hospitalPhone && (
-                <p className="text-[11px] text-slate-700 font-medium mt-0.5">Ph: {hospitalPhone}</p>
-              )}
+              <p className="text-[11px] text-slate-700 mt-1 max-w-md leading-snug">{branding.address}</p>
+              <p className="text-[11px] text-slate-800 font-semibold mt-0.5">
+                M: {branding.phone} · Email: {branding.email}
+              </p>
             </div>
           </div>
 
-          <div className="sm:text-right shrink-0">
-            <div className="flex sm:justify-end items-center gap-2">
-              <p className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
-                {data.doctorSnapshot.fullName}
-              </p>
-              {data.status !== 'finalised' && (
-                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                  {data.status}
-                </span>
+          <div className="flex items-start justify-between sm:justify-end gap-3 shrink-0 w-full sm:w-auto">
+            <div className="sm:text-right min-w-0">
+              <div className="flex sm:justify-end items-center gap-2">
+                <p className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
+                  {data.doctorSnapshot.fullName}
+                </p>
+                {data.status !== 'finalised' && (
+                  <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                    {data.status}
+                  </span>
+                )}
+              </div>
+              {data.doctorSnapshot.qualification && (
+                <p className="text-[11px] font-semibold text-slate-700 mt-0.5">
+                  {data.doctorSnapshot.qualification}
+                </p>
+              )}
+              {data.doctorSnapshot.specialization && (
+                <p className="text-[11px] text-slate-600">{data.doctorSnapshot.specialization}</p>
+              )}
+              {data.doctorSnapshot.regNumber && (
+                <p className="text-[11px] font-mono font-semibold text-slate-800 mt-0.5">
+                  {data.doctorSnapshot.regNumber}
+                </p>
+              )}
+              {data.rxNumber && (
+                <p className="text-[10.5px] font-mono text-slate-600 mt-0.5">
+                  Ref: <strong>{data.rxNumber}</strong>
+                </p>
               )}
             </div>
-            {data.doctorSnapshot.qualification && (
-              <p className="text-[11px] font-semibold text-slate-700 mt-0.5">
-                {data.doctorSnapshot.qualification}
-              </p>
-            )}
-            {data.doctorSnapshot.specialization && (
-              <p className="text-[11px] text-slate-600">{data.doctorSnapshot.specialization}</p>
-            )}
-            {data.doctorSnapshot.regNumber && (
-              <p className="text-[11px] font-mono font-semibold text-slate-800 mt-0.5">
-                {data.doctorSnapshot.regNumber}
-              </p>
-            )}
-            {data.rxNumber && (
-              <p className="text-[10.5px] font-mono text-slate-600 mt-0.5">
-                Ref: <strong>{data.rxNumber}</strong>
-              </p>
-            )}
+
+            <div className="shrink-0 flex flex-col items-center text-center">
+              <span className="text-[7px] font-extrabold uppercase tracking-wider text-slate-700 leading-none mb-0.5">
+                Scan for Location
+              </span>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/location-qr.png"
+                alt="Scan for Hospital Location"
+                className="w-[56px] h-[56px] sm:w-[64px] sm:h-[64px] print:w-[60px] print:h-[60px] object-contain"
+              />
+            </div>
           </div>
+        </div>
+
+        {/* Clinic Consultants Letterhead Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-2 py-1.5 border-b border-slate-200 text-[10px] avoid-break">
+          {CLINIC_BRANDING.consultants.map((doc) => (
+            <div key={doc.name} className="leading-tight">
+              <span className="font-bold text-slate-900">{doc.name}</span>{' '}
+              <span className="text-slate-600 font-semibold">{doc.qualification}</span>
+              <p className="text-slate-600">
+                {doc.specialization} · <span className="font-mono font-semibold">{doc.regNumber}</span>
+              </p>
+            </div>
+          ))}
         </div>
 
         {/* 2. Patient & Consultation Metadata (Auto Date · No Mobile / No Token) */}
@@ -567,20 +618,46 @@ export function PrescriptionDocument({
         )}
       </div>
 
-      {/* 10. Signature Block (Single Footer — Anchored at Bottom of A4 Sheet) */}
-      <div className="mt-auto pt-4 border-t border-slate-300 flex flex-col sm:flex-row justify-between items-end gap-4 text-xs signature-block avoid-break">
-        <div className="text-[10.5px] text-slate-600 max-w-sm">
-          <p className="italic">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</p>
+      {/* 10. Signature Block + Official Bottom Letterhead Strip (Anchored at Bottom of Sheet) */}
+      <div className="mt-auto pt-4 border-t border-slate-300 signature-block avoid-break space-y-2.5">
+        <div className="flex flex-col sm:flex-row justify-between items-end gap-4 text-xs">
+          <div className="text-[10.5px] text-slate-600 max-w-sm">
+            <p className="italic">Please follow the doctor&apos;s advice. Consult the hospital if symptoms worsen.</p>
+          </div>
+          <div className="text-right min-w-[220px]">
+            <div className="h-9" />
+            <p className="text-[11px] text-slate-600 border-t border-slate-400 pt-1 font-semibold">
+              Doctor&apos;s Signature / Seal
+            </p>
+            <p className="font-bold text-sm text-slate-900 mt-0.5">{data.doctorSnapshot.fullName}</p>
+            <p className="text-[10.5px] text-slate-700">
+              {[data.doctorSnapshot.qualification, data.doctorSnapshot.regNumber].filter(Boolean).join(' · ')}
+            </p>
+          </div>
         </div>
-        <div className="text-right min-w-[220px]">
-          <div className="h-9" />
-          <p className="text-[11px] text-slate-600 border-t border-slate-400 pt-1 font-semibold">
-            Doctor&apos;s Signature / Seal
-          </p>
-          <p className="font-bold text-sm text-slate-900 mt-0.5">{data.doctorSnapshot.fullName}</p>
-          <p className="text-[10.5px] text-slate-700">
-            {[data.doctorSnapshot.qualification, data.doctorSnapshot.regNumber].filter(Boolean).join(' · ')}
-          </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 print:grid-cols-12 gap-2 pt-2 border-t border-slate-200 items-stretch">
+          <div className="sm:col-span-8 print:col-span-8 border border-slate-400 rounded px-2.5 py-1.5 text-[10px] leading-snug text-slate-900">
+            <p className="font-semibold">{branding.address}</p>
+            <p className="text-slate-700">{branding.email}</p>
+            <p className="font-bold text-slate-950 mt-0.5">
+              M: {branding.phone} &nbsp; {branding.subtitle}
+            </p>
+            <p className="text-[9.5px] text-slate-700 mt-0.5">{CLINIC_BRANDING.opdTimingsKannada}</p>
+          </div>
+
+          <div
+            className="sm:col-span-4 print:col-span-4 rounded px-2.5 py-1.5 flex flex-col justify-center items-center text-center"
+            style={{ backgroundColor: '#1e2952', color: '#ffffff' }}
+          >
+            <p className="text-[9.5px] font-extrabold uppercase leading-tight tracking-wide">
+              {CLINIC_BRANDING.cashlessTitle}
+            </p>
+            <div className="w-full border-t border-dashed border-white/60 my-1" />
+            <p className="text-[9.5px] font-extrabold uppercase leading-tight tracking-wide">
+              {CLINIC_BRANDING.schemeLine}
+            </p>
+          </div>
         </div>
       </div>
     </div>

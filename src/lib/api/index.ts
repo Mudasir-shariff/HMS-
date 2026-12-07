@@ -1,3 +1,4 @@
+import { resolveClinicBranding } from '../clinic-branding';
 import { createClient } from '@/lib/supabase/client';
 import { getLocalAuditLogs } from '@/lib/audit/logger';
 import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
@@ -104,18 +105,18 @@ export async function fetchDoctors(): Promise<Doctor[]> {
         created_at: doc?.created_at || user?.created_at || new Date().toISOString(),
         user: user
           ? {
-              id: user.id,
-              email: user.email || 'Doctor@RK',
-              full_name: resolvedName,
-              role: 'doctor',
-              phone: user.phone || undefined,
-              specialization: resolvedSpec,
-              consultation_room: doc?.consultation_room || user.consultation_room || 'OPD Room 1',
-              consultation_fee: doc?.consultation_fee ?? user.consultation_fee ?? 500,
-              opd_timings: doc?.opd_timings || user.opd_timings || '09:00 AM - 01:00 PM',
-              is_active: user.is_active ?? true,
-              created_at: user.created_at,
-            }
+            id: user.id,
+            email: user.email || 'Doctor@RK',
+            full_name: resolvedName,
+            role: 'doctor',
+            phone: user.phone || undefined,
+            specialization: resolvedSpec,
+            consultation_room: doc?.consultation_room || user.consultation_room || 'OPD Room 1',
+            consultation_fee: doc?.consultation_fee ?? user.consultation_fee ?? 500,
+            opd_timings: doc?.opd_timings || user.opd_timings || '09:00 AM - 01:00 PM',
+            is_active: user.is_active ?? true,
+            created_at: user.created_at,
+          }
           : undefined,
       },
     ];
@@ -339,15 +340,17 @@ export async function fetchSettings(): Promise<HospitalSettings | null> {
     const res = await withTimeout(supabase.from('hospital_settings').select('*').limit(1).maybeSingle());
     if (!res || res.error || !res.data) return null;
     const data = res.data;
+    const resolvedBranding = resolveClinicBranding(data);
     return {
       id: data.id,
-      hospital_name: data.hospital_name || 'RADHAKRISHNA HOSPITAL',
-      address: data.address || '',
-      phone: data.phone || '',
+      hospital_name: resolvedBranding.hospitalName,
+      address: resolvedBranding.address,
+      phone: resolvedBranding.phone,
+      email: resolvedBranding.email,
       token_reset_hour: data.token_reset_hour ?? 0,
       ip_hours_per_day: data.ip_hours_per_day ?? 18,
       prescription_paper_size: data.prescription_paper_size || 'A4',
-      prescription_header: data.prescription_header || 'MULTISPECIALITY CARE',
+      prescription_header: resolvedBranding.subtitle,
       prescription_footer: data.prescription_footer || "Please follow the doctor's advice.",
       default_printer: data.default_printer || 'OPD Reception LaserJet Pro (Network)',
       schedule_h_action: data.schedule_h_action || 'warn',

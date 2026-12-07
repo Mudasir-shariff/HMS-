@@ -550,5 +550,12 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(html).toContain('class="diagnosis-text"');
     expect(html).toContain('font-size: 12.5pt');
     expect(html).toContain('Acute Lumbar Strain');
+    expect(html).toContain('Ward No. 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI-563 125');
+    expect(html).toContain('radhakrishnahospital9@gmail.com');
+    expect(html).toContain('8618543336');
+    expect(html).toContain('24 X 7 MATERNITY &amp; EMERGENCY TRAUMA CARE');
+    expect(html).toContain('YESHASVINI SCHEME AVAILABLE');
+    expect(html).toContain('Scan for Location');
+    expect(html).toContain('data:image/png;base64,');
   });
 });

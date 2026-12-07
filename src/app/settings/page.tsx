@@ -7,6 +7,7 @@ import { PageHeader } from '@/components/layout';
 import { useHospitalSettings } from '@/lib/query/hooks';
 import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
+import { CLINIC_BRANDING, resolveClinicBranding } from '@/lib/clinic-branding';
 import { createClient } from '@/lib/supabase/client';
 import type { HospitalSettings } from '@/lib/types/database';
 
@@ -16,13 +17,14 @@ export default function SettingsPage() {
 
   const [form, setForm] = useState<HospitalSettings>({
     id: 'default',
-    hospital_name: 'RADHA KRISHNA HOSPITAL',
-    address: 'Main Road, Hospital Circle',
-    phone: '',
+    hospital_name: CLINIC_BRANDING.hospitalName,
+    address: CLINIC_BRANDING.address,
+    phone: CLINIC_BRANDING.phone,
+    email: CLINIC_BRANDING.email,
     token_reset_hour: 0,
     ip_hours_per_day: 18,
     prescription_paper_size: 'A4',
-    prescription_header: 'RADHA KRISHNA MULTISPECIALITY CARE',
+    prescription_header: CLINIC_BRANDING.subtitle,
     prescription_footer: "Please follow the doctor's instructions carefully.",
     default_printer: 'Hospital Reception',
     schedule_h_action: 'warn',
@@ -36,9 +38,15 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (dbSettings) {
+      const branding = resolveClinicBranding(dbSettings);
       setForm((prev) => ({
         ...prev,
         ...dbSettings,
+        hospital_name: branding.hospitalName,
+        address: branding.address,
+        phone: branding.phone,
+        email: branding.email,
+        prescription_header: branding.subtitle,
       }));
     }
   }, [dbSettings]);
@@ -58,6 +66,7 @@ export default function SettingsPage() {
       hospital_name: form.hospital_name,
       address: form.address,
       phone: form.phone,
+      email: form.email,
       token_reset_hour: form.token_reset_hour,
       ip_hours_per_day: form.ip_hours_per_day,
       prescription_paper_size: form.prescription_paper_size,
@@ -108,16 +117,24 @@ export default function SettingsPage() {
                 />
               </div>
               <Input
-                label="Hospital Emergency Phone"
+                label="Hospital Phone (M)"
                 value={form.phone || ''}
                 onChange={(e) => setForm({ ...form, phone: e.target.value })}
               />
               <Input
-                label="Hospital Logo URL (Optional)"
-                value={form.hospital_logo_url || ''}
-                onChange={(e) => setForm({ ...form, hospital_logo_url: e.target.value })}
-                placeholder="https://..."
+                label="Hospital Email"
+                type="email"
+                value={form.email || ''}
+                onChange={(e) => setForm({ ...form, email: e.target.value })}
               />
+              <div className="sm:col-span-2">
+                <Input
+                  label="Hospital Logo URL (Optional)"
+                  value={form.hospital_logo_url || ''}
+                  onChange={(e) => setForm({ ...form, hospital_logo_url: e.target.value })}
+                  placeholder="https://..."
+                />
+              </div>
             </div>
           </Card>
 

@@ -1049,10 +1049,11 @@ function PrescribeContent() {
         <PrescriptionDocument
           data={currentPayload}
           paperSize={paperSize}
-          hospitalName={settings?.hospital_name || 'RADHAKRISHNA HOSPITAL'}
-          hospitalHeader={settings?.prescription_header || 'MULTISPECIALITY CARE'}
+          hospitalName={settings?.hospital_name}
+          hospitalHeader={settings?.prescription_header}
           hospitalAddress={settings?.address}
           hospitalPhone={settings?.phone}
+          hospitalEmail={settings?.email}
           issuedAt={existingRx?.finalised_at || existingRx?.created_at}
         />
 

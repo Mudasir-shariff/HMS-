@@ -25,6 +25,7 @@ import {
 import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
 import { generateUUID } from '@/lib/utils/quantity';
+import { resolveClinicBranding } from '@/lib/clinic-branding';
 import { pushWardToSupabase, pushBedToSupabase, pushAdmissionToSupabase } from '@/lib/supabase/sync';
 import type { Admission, Bed, Ward } from '@/lib/types/database';
 import { clsx } from 'clsx';
@@ -416,190 +417,190 @@ export default function InPatientPage() {
       <div className={dischargeTarget ? 'no-print' : ''}>
         {/* Stats */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3 mb-5 sm:mb-6">
-        {[
-          { label: 'Total Hospital Beds', value: beds.length },
-          { label: 'Occupied Beds', value: beds.filter((b) => b.is_occupied).length },
-          { label: 'Available Free Beds', value: availableBeds.length },
-          { label: 'Active IP Patients', value: admissions.filter((a) => a.status === 'admitted').length },
-        ].map((s) => (
-          <div key={s.label} className="bg-[var(--bg-card)] rounded-[var(--r-tile)] p-3 sm:p-4 border border-[var(--line-soft)] flex flex-col justify-between min-h-[88px] sm:min-h-[100px] shadow-2xs">
-            <p className="text-2xl sm:text-3xl font-bold tabular-nums text-[var(--text-strong)]">{s.value}</p>
-            <p className="text-xs font-semibold text-[var(--text-muted)] mt-1 line-clamp-2 leading-snug">{s.label}</p>
-          </div>
-        ))}
-      </div>
+          {[
+            { label: 'Total Hospital Beds', value: beds.length },
+            { label: 'Occupied Beds', value: beds.filter((b) => b.is_occupied).length },
+            { label: 'Available Free Beds', value: availableBeds.length },
+            { label: 'Active IP Patients', value: admissions.filter((a) => a.status === 'admitted').length },
+          ].map((s) => (
+            <div key={s.label} className="bg-[var(--bg-card)] rounded-[var(--r-tile)] p-3 sm:p-4 border border-[var(--line-soft)] flex flex-col justify-between min-h-[88px] sm:min-h-[100px] shadow-2xs">
+              <p className="text-2xl sm:text-3xl font-bold tabular-nums text-[var(--text-strong)]">{s.value}</p>
+              <p className="text-xs font-semibold text-[var(--text-muted)] mt-1 line-clamp-2 leading-snug">{s.label}</p>
+            </div>
+          ))}
+        </div>
 
-      {/* Tabs */}
-      <div className="flex gap-1.5 bg-white rounded-[var(--r-pill)] p-1.5 w-full sm:w-fit shadow-[var(--shadow-float)] mb-5 sm:mb-6 border border-[var(--line-soft)] overflow-x-auto no-scrollbar snap-x">
-        <button
-          onClick={() => setActiveTab('admissions')}
-          className={clsx(
-            'px-3.5 sm:px-4 py-2 rounded-[var(--r-pill)] text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] snap-start touch-manipulation cursor-pointer',
-            activeTab === 'admissions' ? 'bg-[var(--green-900)] text-white shadow-xs' : 'text-[var(--text-body)] hover:bg-[var(--bg-tile)]'
-          )}
-        >
-          Active Admissions & Daily Billing Timer
-        </button>
-        <button
-          onClick={() => setActiveTab('beds')}
-          className={clsx(
-            'px-3.5 sm:px-4 py-2 rounded-[var(--r-pill)] text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] snap-start touch-manipulation cursor-pointer',
-            activeTab === 'beds' ? 'bg-[var(--green-900)] text-white shadow-xs' : 'text-[var(--text-body)] hover:bg-[var(--bg-tile)]'
-          )}
-        >
-          Wards & Bed Occupancy Matrix
-        </button>
-      </div>
+        {/* Tabs */}
+        <div className="flex gap-1.5 bg-white rounded-[var(--r-pill)] p-1.5 w-full sm:w-fit shadow-[var(--shadow-float)] mb-5 sm:mb-6 border border-[var(--line-soft)] overflow-x-auto no-scrollbar snap-x">
+          <button
+            onClick={() => setActiveTab('admissions')}
+            className={clsx(
+              'px-3.5 sm:px-4 py-2 rounded-[var(--r-pill)] text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] snap-start touch-manipulation cursor-pointer',
+              activeTab === 'admissions' ? 'bg-[var(--green-900)] text-white shadow-xs' : 'text-[var(--text-body)] hover:bg-[var(--bg-tile)]'
+            )}
+          >
+            Active Admissions & Daily Billing Timer
+          </button>
+          <button
+            onClick={() => setActiveTab('beds')}
+            className={clsx(
+              'px-3.5 sm:px-4 py-2 rounded-[var(--r-pill)] text-xs sm:text-sm font-semibold transition-all shrink-0 min-h-[40px] snap-start touch-manipulation cursor-pointer',
+              activeTab === 'beds' ? 'bg-[var(--green-900)] text-white shadow-xs' : 'text-[var(--text-body)] hover:bg-[var(--bg-tile)]'
+            )}
+          >
+            Wards & Bed Occupancy Matrix
+          </button>
+        </div>
 
-      {/* Tab 1: Admissions */}
-      {activeTab === 'admissions' && (
-        <Card>
-          <CardHeader title="Current In-Patient Admissions" count={admissions.length} />
+        {/* Tab 1: Admissions */}
+        {activeTab === 'admissions' && (
+          <Card>
+            <CardHeader title="Current In-Patient Admissions" count={admissions.length} />
 
-          {admissions.length === 0 ? (
-            <EmptyState
-              icon={<BedDouble size={28} />}
-              title="No in-patients currently admitted"
-              description="Admit a patient from reception or emergency to track bed occupancy and daily charges."
-            />
-          ) : (
-            <div className="flex flex-col gap-3">
-              {admissions.map((adm) => {
-                const pat = patients.find((p) => p.id === adm.patient_id);
-                const doc = doctors.find((d) => d.id === adm.doctor_id);
-                const bed = beds.find((b) => b.id === adm.bed_id);
-                const ward = wards.find((w) => w.id === bed?.ward_id);
-                const stay = calculateStay(adm.admitted_at);
-                const bedCost = stay.billingDays * (bed?.price_per_day || 1200);
-                const grandTotal = bedCost + (adm.total_lab_charges || 0);
+            {admissions.length === 0 ? (
+              <EmptyState
+                icon={<BedDouble size={28} />}
+                title="No in-patients currently admitted"
+                description="Admit a patient from reception or emergency to track bed occupancy and daily charges."
+              />
+            ) : (
+              <div className="flex flex-col gap-3">
+                {admissions.map((adm) => {
+                  const pat = patients.find((p) => p.id === adm.patient_id);
+                  const doc = doctors.find((d) => d.id === adm.doctor_id);
+                  const bed = beds.find((b) => b.id === adm.bed_id);
+                  const ward = wards.find((w) => w.id === bed?.ward_id);
+                  const stay = calculateStay(adm.admitted_at);
+                  const bedCost = stay.billingDays * (bed?.price_per_day || 1200);
+                  const grandTotal = bedCost + (adm.total_lab_charges || 0);
 
-                return (
-                  <div
-                    key={adm.id}
-                    className="bg-white rounded-[var(--r-tile)] p-4 border border-[var(--line-soft)] hover:border-[var(--green-600)]/50 hover:shadow-subtle transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4"
-                  >
-                    <div className="flex items-start gap-3">
-                      <div className="h-11 w-11 rounded-full bg-[var(--sage-100)] text-[var(--green-900)] font-bold flex flex-col items-center justify-center shrink-0 border border-[var(--green-300)] shadow-2xs">
-                        <span className="text-xs font-bold leading-none">{bed?.bed_number || 'Bed'}</span>
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-sm font-semibold text-[var(--text-strong)] leading-tight">{pat?.name}</span>
-                          <span className="font-mono text-xs bg-white px-2 py-0.5 rounded border text-[var(--text-strong)] font-bold">
-                            UAID: {adm.uaid}
-                          </span>
-                          <StatusPill
-                            variant={adm.status === 'admitted' ? 'info' : 'success'}
-                            label={adm.status === 'admitted' ? 'Admitted' : 'Discharged'}
-                          />
+                  return (
+                    <div
+                      key={adm.id}
+                      className="bg-white rounded-[var(--r-tile)] p-4 border border-[var(--line-soft)] hover:border-[var(--green-600)]/50 hover:shadow-subtle transition-all flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="h-11 w-11 rounded-full bg-[var(--sage-100)] text-[var(--green-900)] font-bold flex flex-col items-center justify-center shrink-0 border border-[var(--green-300)] shadow-2xs">
+                          <span className="text-xs font-bold leading-none">{bed?.bed_number || 'Bed'}</span>
                         </div>
 
-                        <p className="text-xs text-[var(--text-muted)] mt-1">
-                          Ward: <strong>{ward?.name}</strong> · Doctor: <strong>{doc?.full_name}</strong> ({doc?.specialization})
-                        </p>
-                        <p className="text-xs text-[var(--text-muted)] italic mt-0.5">
-                          Diagnosis: &quot;{adm.diagnosis}&quot;
-                        </p>
-                      </div>
-                    </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-[var(--text-strong)] leading-tight">{pat?.name}</span>
+                            <span className="font-mono text-xs bg-white px-2 py-0.5 rounded border text-[var(--text-strong)] font-bold">
+                              UAID: {adm.uaid}
+                            </span>
+                            <StatusPill
+                              variant={adm.status === 'admitted' ? 'info' : 'success'}
+                              label={adm.status === 'admitted' ? 'Admitted' : 'Discharged'}
+                            />
+                          </div>
 
-                    {/* Timer & Billing Status */}
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-3 border-t md:border-t-0 md:border-l pt-3 md:pt-0 md:pl-4 border-[var(--line-soft)] text-xs">
-                      <div>
-                        <p className="text-[var(--text-muted)] flex items-center gap-1">
-                          <Clock size={13} className="text-[var(--green-700)] shrink-0" />
-                          <span>Stay: <strong>{stay.totalHours} hrs</strong> ({stay.billingDays} day(s))</span>
-                        </p>
-                        <p className="text-[var(--text-muted)] mt-0.5">
-                          Bed: ₹{bedCost} · Total: <strong className="text-[var(--green-700)]">₹{grandTotal}</strong>
-                        </p>
+                          <p className="text-xs text-[var(--text-muted)] mt-1">
+                            Ward: <strong>{ward?.name}</strong> · Doctor: <strong>{doc?.full_name}</strong> ({doc?.specialization})
+                          </p>
+                          <p className="text-xs text-[var(--text-muted)] italic mt-0.5">
+                            Diagnosis: &quot;{adm.diagnosis}&quot;
+                          </p>
+                        </div>
                       </div>
 
-                      {adm.status === 'admitted' && (
-                        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
-                          {/* Write IP Daily Prescription (Section 3.7) */}
-                          <Link
-                            href={`/doctor/prescribe?patientId=${pat?.id}&name=${encodeURIComponent(pat?.name || '')}&uhid=${pat?.uhid}&age=${pat?.age}&gender=${encodeURIComponent(pat?.gender || '')}&doctorId=${doc?.id}&uaid=${adm.uaid}&day=${stay.billingDays}`}
-                            className="w-full sm:w-auto"
-                          >
-                            <Button size="sm" variant="secondary" icon={<FileText size={13} />} className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]">
-                              Rx Day {stay.billingDays}
+                      {/* Timer & Billing Status */}
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-3 border-t md:border-t-0 md:border-l pt-3 md:pt-0 md:pl-4 border-[var(--line-soft)] text-xs">
+                        <div>
+                          <p className="text-[var(--text-muted)] flex items-center gap-1">
+                            <Clock size={13} className="text-[var(--green-700)] shrink-0" />
+                            <span>Stay: <strong>{stay.totalHours} hrs</strong> ({stay.billingDays} day(s))</span>
+                          </p>
+                          <p className="text-[var(--text-muted)] mt-0.5">
+                            Bed: ₹{bedCost} · Total: <strong className="text-[var(--green-700)]">₹{grandTotal}</strong>
+                          </p>
+                        </div>
+
+                        {adm.status === 'admitted' && (
+                          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+                            {/* Write IP Daily Prescription (Section 3.7) */}
+                            <Link
+                              href={`/doctor/prescribe?patientId=${pat?.id}&name=${encodeURIComponent(pat?.name || '')}&uhid=${pat?.uhid}&age=${pat?.age}&gender=${encodeURIComponent(pat?.gender || '')}&doctorId=${doc?.id}&uaid=${adm.uaid}&day=${stay.billingDays}`}
+                              className="w-full sm:w-auto"
+                            >
+                              <Button size="sm" variant="secondary" icon={<FileText size={13} />} className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]">
+                                Rx Day {stay.billingDays}
+                              </Button>
+                            </Link>
+
+                            {/* Discharge & Final Bill */}
+                            <Button size="sm" variant="danger" onClick={() => setDischargeTarget(adm)} className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]">
+                              Discharge
                             </Button>
-                          </Link>
-
-                          {/* Discharge & Final Bill */}
-                          <Button size="sm" variant="danger" onClick={() => setDischargeTarget(adm)} className="w-full sm:w-auto justify-center min-h-[44px] sm:min-h-[36px]">
-                            Discharge
-                          </Button>
-                        </div>
-                      )}
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        )}
+
+        {/* Tab 2: Bed Matrix */}
+        {activeTab === 'beds' && (
+          <div>
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-sm font-semibold text-[var(--text-strong)]">Hospital Wards & Bed Status</h3>
+              <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setShowAddWardModal(true)}>
+                Add Ward
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {wards.map((ward) => {
+                const wardBeds = beds.filter((b) => b.ward_id === ward.id);
+                return (
+                  <Card key={ward.id}>
+                    <CardHeader title={ward.name} count={wardBeds.length} />
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      {wardBeds.map((b) => (
+                        <div
+                          key={b.id}
+                          className={clsx(
+                            'p-3 rounded-[var(--r-tile)] border text-center transition-all relative group',
+                            b.is_occupied
+                              ? 'bg-red-50/60 border-red-200'
+                              : 'bg-green-50/60 border-green-200'
+                          )}
+                        >
+                          <p className="text-xs font-semibold text-[var(--text-strong)]">{b.bed_number}</p>
+                          <p className="text-[10px] text-[var(--text-muted)] mt-0.5">₹{b.price_per_day}/day</p>
+                          <span
+                            className={clsx(
+                              'inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-full mt-1.5',
+                              b.is_occupied ? 'bg-red-200 text-red-800' : 'bg-green-200 text-green-800'
+                            )}
+                          >
+                            {b.is_occupied ? 'Occupied' : 'Free Bed'}
+                          </span>
+
+                          {/* Edit Bed Price Action */}
+                          <button
+                            onClick={() => {
+                              setEditingBed(b);
+                              setEditBedPrice(b.price_per_day);
+                            }}
+                            className="text-[10px] text-[var(--green-700)] underline mt-1 block w-full hover:font-bold"
+                          >
+                            Edit Rate
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
                 );
               })}
             </div>
-          )}
-        </Card>
-      )}
-
-      {/* Tab 2: Bed Matrix */}
-      {activeTab === 'beds' && (
-        <div>
-          <div className="flex justify-between items-center mb-4">
-            <h3 className="text-sm font-semibold text-[var(--text-strong)]">Hospital Wards & Bed Status</h3>
-            <Button size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setShowAddWardModal(true)}>
-              Add Ward
-            </Button>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {wards.map((ward) => {
-              const wardBeds = beds.filter((b) => b.ward_id === ward.id);
-              return (
-                <Card key={ward.id}>
-                  <CardHeader title={ward.name} count={wardBeds.length} />
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {wardBeds.map((b) => (
-                      <div
-                        key={b.id}
-                        className={clsx(
-                          'p-3 rounded-[var(--r-tile)] border text-center transition-all relative group',
-                          b.is_occupied
-                            ? 'bg-red-50/60 border-red-200'
-                            : 'bg-green-50/60 border-green-200'
-                        )}
-                      >
-                        <p className="text-xs font-semibold text-[var(--text-strong)]">{b.bed_number}</p>
-                        <p className="text-[10px] text-[var(--text-muted)] mt-0.5">₹{b.price_per_day}/day</p>
-                        <span
-                          className={clsx(
-                            'inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-full mt-1.5',
-                            b.is_occupied ? 'bg-red-200 text-red-800' : 'bg-green-200 text-green-800'
-                          )}
-                        >
-                          {b.is_occupied ? 'Occupied' : 'Free Bed'}
-                        </span>
-
-                        {/* Edit Bed Price Action */}
-                        <button
-                          onClick={() => {
-                            setEditingBed(b);
-                            setEditBedPrice(b.price_per_day);
-                          }}
-                          className="text-[10px] text-[var(--green-700)] underline mt-1 block w-full hover:font-bold"
-                        >
-                          Edit Rate
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        </div>
-      )}
+        )}
       </div>
 
       {/* Discharge & Final Itemized Bill Dialog (initial focus on safe Print action) */}
@@ -631,9 +632,9 @@ export default function InPatientPage() {
               <div className="bg-[var(--bg-tile)] p-4 rounded-[var(--r-tile)] border border-[var(--line-soft)] mb-4 text-xs space-y-2">
                 <div className="flex justify-between border-b pb-2">
                   <div>
-                    <span className="font-bold text-sm text-[var(--text-strong)]">{settings.hospital_name || 'RADHA KRISHNA HOSPITAL'}</span>
-                    <p className="text-[10px] text-[var(--text-muted)]">{settings.address || 'Ward No. 10, NR Extension, Chintamani'}</p>
-                    {settings.phone && <p className="text-[10px] text-[var(--text-muted)]">Ph: {settings.phone}</p>}
+                    <span className="font-bold text-sm text-[var(--text-strong)]">{resolveClinicBranding(settings).hospitalName}</span>
+                    <p className="text-[10px] text-[var(--text-muted)]">{resolveClinicBranding(settings).address}</p>
+                    <p className="text-[10px] text-[var(--text-muted)]">M: {resolveClinicBranding(settings).phone}</p>
                   </div>
                   <div className="text-right">
                     <span className="font-mono font-bold text-[var(--green-700)]">UAID: {dischargeTarget.uaid}</span>

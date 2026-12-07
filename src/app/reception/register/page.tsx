@@ -22,6 +22,7 @@ import { useDoctors, usePatients, useHospitalSettings } from '@/lib/query/hooks'
 import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
 import { fetchPatients } from '@/lib/api';
+import { resolveClinicBranding } from '@/lib/clinic-branding';
 import { registerPatientAndVisitAtomic } from '@/lib/api/mutations';
 import { isValidIndianPhone, cleanIndianPhone, PATIENT_GENDERS, normalizePatientGender } from '@/lib/utils/validation';
 import { recordAuditLog } from '@/lib/audit/logger';
@@ -540,9 +541,9 @@ export default function RegisterPatientPage() {
         {/* ── DEDICATED PRINTABLE TOKEN SLIP ── */}
         <div className="print-only printable-token-slip paper-thermal max-w-[76mm] mx-auto p-4 text-black font-mono text-center text-xs leading-normal bg-white">
           <div className="border-b border-dashed border-black pb-2 mb-2">
-            <h2 className="font-bold text-sm uppercase">{settings.hospital_name || 'RADHA KRISHNA HOSPITAL'}</h2>
-            <p className="text-[9px] text-gray-700">{settings.address || 'Ward No. 10, NR Extension, Chintamani'}</p>
-            {settings.phone && <p className="text-[9px] text-gray-700">Ph: {settings.phone}</p>}
+            <h2 className="font-bold text-sm uppercase">{resolveClinicBranding(settings).hospitalName}</h2>
+            <p className="text-[9px] text-gray-700">{resolveClinicBranding(settings).address}</p>
+            <p className="text-[9px] text-gray-700">M: {resolveClinicBranding(settings).phone}</p>
             <p className="text-[10px] font-bold uppercase mt-1 tracking-wider border-t border-dotted border-gray-400 pt-1">
               OPD APPOINTMENT TOKEN
             </p>
