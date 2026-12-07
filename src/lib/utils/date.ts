@@ -155,3 +155,42 @@ export function formatFollowUpDisplay(dateStr?: string | null): string {
   return formattedDate;
 }
 
+/**
+ * Formats a date in concise IST clinic display format (e.g. "07 Dec 2026").
+ */
+export function formatClinicAutoDate(dateInput?: Date | string | number | null): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+/**
+ * Formats prescription issue date & IST clock time consistently across UI and PDF exports.
+ */
+export function formatClinicDateTime(dateInput?: Date | string | number | null): {
+  dateStr: string;
+  timeStr: string;
+} {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const safe = Number.isNaN(d.getTime()) ? new Date() : d;
+  return {
+    dateStr: safe.toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'Asia/Kolkata',
+    }),
+    timeStr: safe.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Kolkata',
+    }),
+  };
+}
+

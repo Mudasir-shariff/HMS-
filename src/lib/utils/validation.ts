@@ -64,6 +64,57 @@ export function normalizePatientGender(raw?: string | null): PatientGender | und
 }
 
 /**
+ * Validates quick patient registration fields (Name, Age, Sex — no mobile or token required).
+ */
+export function validateQuickPatientInput(
+  rawName: string,
+  rawAge: string | number,
+  rawGender?: string | null
+):
+  | { valid: true; name: string; age: number; gender: PatientGender }
+  | { valid: false; errors: Record<string, string>; firstMessage: string } {
+  const errors: Record<string, string> = {};
+  const name = rawName.trim();
+  if (!name) {
+    errors.name = 'Patient name is required.';
+  } else if (name.length < 2) {
+    errors.name = 'Enter at least 2 characters for patient name.';
+  }
+
+  const ageStr = String(rawAge ?? '').trim();
+  const parsedAge = Number(ageStr);
+  if (
+    !ageStr ||
+    !Number.isFinite(parsedAge) ||
+    parsedAge < 0 ||
+    parsedAge > 120 ||
+    !Number.isInteger(parsedAge)
+  ) {
+    errors.age = 'Enter valid age (0–120).';
+  }
+
+  const normalizedGender = normalizePatientGender(rawGender);
+  if (!normalizedGender) {
+    errors.gender = 'Select Sex (Male, Female, or Other).';
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return {
+      valid: false,
+      errors,
+      firstMessage: Object.values(errors)[0],
+    };
+  }
+
+  return {
+    valid: true,
+    name,
+    age: parsedAge,
+    gender: normalizedGender!,
+  };
+}
+
+/**
  * Validates email addresses against standard RFC-compliant patterns.
  */
 export function isValidEmail(email?: string | null): boolean {

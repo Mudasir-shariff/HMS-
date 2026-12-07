@@ -6,7 +6,9 @@ import {
   isValidEmail,
   PATIENT_GENDERS,
   normalizePatientGender,
+  validateQuickPatientInput,
 } from '../src/lib/utils/validation';
+import { formatClinicAutoDate, formatClinicDateTime } from '../src/lib/utils/date';
 import { recordAuditLog } from '../src/lib/audit/logger';
 
 describe('Indian Phone Validation & Sanitization', () => {
@@ -99,5 +101,34 @@ describe('Patient Sex / Gender Normalization', () => {
     expect(normalizePatientGender('')).toBeUndefined();
     expect(normalizePatientGender('unknown')).toBeUndefined();
     expect(normalizePatientGender(null)).toBeUndefined();
+  });
+});
+
+describe('Doctor Quick Registration & Auto Date Helpers', () => {
+  it('validates patient name, age, and sex cleanly without requiring mobile or token', () => {
+    const ok = validateQuickPatientInput('  Ramesh Kumar ', '42', 'male');
+    expect(ok).toEqual({
+      valid: true,
+      name: 'Ramesh Kumar',
+      age: 42,
+      gender: 'Male',
+    });
+
+    const missingName = validateQuickPatientInput(' ', '30', 'Female');
+    expect(missingName.valid).toBe(false);
+
+    const invalidAge = validateQuickPatientInput('Ramesh Kumar', '150', 'Male');
+    expect(invalidAge.valid).toBe(false);
+
+    const missingGender = validateQuickPatientInput('Ramesh Kumar', '30', '');
+    expect(missingGender.valid).toBe(false);
+  });
+
+  it('formats IST clinic auto dates deterministically', () => {
+    const iso = '2026-12-07T13:30:00.000Z';
+    expect(formatClinicAutoDate(iso)).toBe('07 Dec 2026');
+    const dt = formatClinicDateTime(iso);
+    expect(dt.dateStr).toBe('07 December 2026');
+    expect(dt.timeStr.toLowerCase()).toContain('7:00');
   });
 });

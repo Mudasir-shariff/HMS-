@@ -37,20 +37,9 @@ export async function GET(
 
   const db = getServerSupabase();
   let hospitalSettings: any = null;
-  let tokenNumber: number | undefined;
   if (db) {
     const { data } = await db.from('hospital_settings').select('*').limit(1).maybeSingle();
     hospitalSettings = data;
-    if (prescription.visit_id) {
-      const { data: visitRow } = await db
-        .from('visits')
-        .select('token_number')
-        .eq('id', prescription.visit_id)
-        .maybeSingle();
-      if (visitRow?.token_number) {
-        tokenNumber = visitRow.token_number;
-      }
-    }
   }
 
   const paperParam = request.nextUrl.searchParams.get('paper');
@@ -66,7 +55,6 @@ export async function GET(
       hospitalSettings?.address ||
       'Ward No. 10, Near Rama Mandir Road, NR Extension, Chintamani, Karnataka',
     hospitalPhone: hospitalSettings?.phone || '',
-    tokenNumber,
     autoPrint,
   });
 

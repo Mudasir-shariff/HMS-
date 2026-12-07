@@ -1,19 +1,22 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { ChevronRight, Stethoscope, FileText, AlertTriangle, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Calendar, ChevronRight, Stethoscope, FileText, AlertTriangle, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Card, CardHeader, Button, StatusPill, Avatar, EmptyState, SearchInput } from '@/components/ui';
+import { Card, CardHeader, Button, StatusPill, Avatar, EmptyState, SearchInput, useToast } from '@/components/ui';
 import { useAuth } from '@/lib/auth/context';
 import { SINGLE_LOGIN_IDS } from '@/lib/auth/roles';
 import { useVisits, usePatients, useDoctors, usePrescriptions } from '@/lib/query/hooks';
 import { queryKeys } from '@/lib/query/keys';
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
+import { registerPatientAndVisitAtomic } from '@/lib/api/mutations';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
-import { isTodayOrWithin24Hours } from '@/lib/utils/date';
-import type { Visit } from '@/lib/types/database';
+import { formatClinicAutoDate, isTodayOrWithin24Hours } from '@/lib/utils/date';
+import { validateQuickPatientInput } from '@/lib/utils/validation';
+import { QuickPatientFields } from '@/components/doctor/QuickPatientFields';
+import type { PatientGender, Visit } from '@/lib/types/database';
 import { clsx } from 'clsx';
 
 type Tab = 'queue' | 'completed';
@@ -21,6 +24,7 @@ type Tab = 'queue' | 'completed';
 export default function DoctorPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const toast = useToast();
   const { user } = useAuth();
   const {
     data: visits = [],
@@ -34,6 +38,18 @@ export default function DoctorPage() {
   const { data: prescriptions = [] } = usePrescriptions();
   const [tab, setTab] = useState<Tab>('queue');
   const [search, setSearch] = useState('');
+
+  // Quick Doctor Registration (Name, Age, Sex + Auto Date — no mobile or token needed)
+  const [quickName, setQuickName] = useState('');
+  const [quickAge, setQuickAge] = useState('');
+  const [quickGender, setQuickGender] = useState<PatientGender | ''>('');
+  const [quickErrors, setQuickErrors] = useState<Record<string, string>>({});
+  const [isRegistering, setIsRegistering] = useState(false);
+  const [autoDateLabel, setAutoDateLabel] = useState('');
+
+  useEffect(() => {
+    setAutoDateLabel(formatClinicAutoDate());
+  }, []);
 
   const canonicalDoctor = doctors[0];
   const rawDocName = canonicalDoctor?.user?.full_name || canonicalDoctor?.full_name || user?.fullName;
@@ -143,12 +159,52 @@ export default function DoctorPage() {
     broadcastChange('visit_updated', { visit: { id: targetVisit.id, status: 'in_consultation' } });
 
     router.push(
-      `/doctor/prescribe?visitId=${targetVisit.id}&patientId=${targetVisit.patient_id}&token=${targetVisit.token_number}&name=${encodeURIComponent(
+      `/doctor/prescribe?visitId=${targetVisit.id}&patientId=${targetVisit.patient_id}&name=${encodeURIComponent(
         targetVisit.patientName
       )}&uhid=${targetVisit.patientUhid}&age=${targetVisit.patientAge}&gender=${encodeURIComponent(
         targetVisit.patientGender || ''
       )}&doctorId=${resolvedDocId}`
     );
+  };
+
+  const handleDoctorQuickRegister = async () => {
+    const check = validateQuickPatientInput(quickName, quickAge, quickGender);
+    if (!check.valid) {
+      setQuickErrors(check.errors);
+      toast.error(check.firstMessage);
+      return;
+    }
+
+    setQuickErrors({});
+    setIsRegistering(true);
+    try {
+      const resolvedDocId = canonicalDoctor?.id || user?.doctorId || SINGLE_LOGIN_IDS.DOCTOR;
+      const { patient, visit } = await registerPatientAndVisitAtomic({
+        name: check.name,
+        age: check.age,
+        gender: check.gender,
+        phone: '',
+        doctorId: resolvedDocId,
+        forceNewPatient: true,
+      });
+
+      toast.success(`Registered ${patient.name} (${patient.uhid})`);
+      setQuickName('');
+      setQuickAge('');
+      setQuickGender('');
+
+      router.push(
+        `/doctor/prescribe?visitId=${visit.id}&patientId=${patient.id}&name=${encodeURIComponent(
+          patient.name
+        )}&uhid=${encodeURIComponent(patient.uhid)}&age=${patient.age}&gender=${encodeURIComponent(
+          patient.gender || check.gender
+        )}&doctorId=${resolvedDocId}`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || 'Unable to register patient right now.');
+    } finally {
+      setIsRegistering(false);
+    }
   };
 
   const activeList = tab === 'queue' ? waitingQueue : completedQueue;
@@ -159,17 +215,16 @@ export default function DoctorPage() {
       (item) =>
         item.patientName.toLowerCase().includes(q) ||
         item.patientUhid.toLowerCase().includes(q) ||
-        item.visit_number.toLowerCase().includes(q) ||
-        String(item.token_number).includes(q)
+        item.visit_number.toLowerCase().includes(q)
     );
   }, [activeList, search]);
 
   return (
     <>
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 sm:mb-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 sm:mb-5">
         <div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-bold font-[family-name:var(--font-heading)] text-[var(--text-strong)] tracking-tight">
-            Doctor Consultation Queue
+            Doctor Consultation Portal
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1 flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-[var(--green-700)]">{currentDoctor.full_name}</span>
@@ -179,7 +234,50 @@ export default function DoctorPage() {
             <span>{currentDoctor.consultation_room}</span>
           </p>
         </div>
+
+        {autoDateLabel && (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[var(--r-pill)] bg-white border border-[var(--line-soft)] text-xs font-semibold text-[var(--text-strong)] shrink-0 self-start sm:self-auto shadow-2xs">
+            <Calendar size={14} className="text-[var(--green-700)]" />
+            <span>{autoDateLabel}</span>
+          </div>
+        )}
       </div>
+
+      {/* Quick Patient Registration directly from Doctor Portal */}
+      <Card className="mb-5 !p-3.5 sm:!p-4 border-[var(--green-600)]/25 bg-[var(--bg-card)]">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div>
+            <h2 className="text-sm font-bold text-[var(--text-strong)]">
+              New Patient Registration &amp; Quick Rx
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Enter patient Name, Age &amp; Sex to register immediately and open prescription.
+            </p>
+          </div>
+        </div>
+        <QuickPatientFields
+          name={quickName}
+          age={quickAge}
+          gender={quickGender}
+          autoDateLabel={autoDateLabel}
+          errors={quickErrors}
+          submitting={isRegistering}
+          onNameChange={(val) => {
+            setQuickName(val);
+            if (quickErrors.name) setQuickErrors((prev) => ({ ...prev, name: '' }));
+          }}
+          onAgeChange={(val) => {
+            setQuickAge(val);
+            if (quickErrors.age) setQuickErrors((prev) => ({ ...prev, age: '' }));
+          }}
+          onGenderChange={(g) => {
+            setQuickGender(g);
+            if (quickErrors.gender) setQuickErrors((prev) => ({ ...prev, gender: '' }));
+          }}
+          onSubmit={handleDoctorQuickRegister}
+          submitLabel="Register & Start Rx"
+        />
+      </Card>
 
       {/* Pill Tab Switcher */}
       <div className="flex gap-1.5 bg-white rounded-[var(--r-pill)] p-1.5 w-full sm:w-fit shadow-[var(--shadow-float)] mb-5 overflow-x-auto no-scrollbar snap-x border border-[var(--line-soft)]">
@@ -221,7 +319,7 @@ export default function DoctorPage() {
             value={search}
             onChange={setSearch}
             onClear={() => setSearch('')}
-            placeholder="Search name, UHID, or token..."
+            placeholder="Search patient name or UHID..."
             className="w-full sm:w-72"
             clearLabel="Clear queue search"
           />
@@ -272,7 +370,7 @@ export default function DoctorPage() {
             title={tab === 'queue' ? 'No patients in the queue' : 'No consultations completed today'}
             description={
               tab === 'queue'
-                ? `Patients registered for ${currentDoctor.full_name} at reception will appear here automatically.`
+                ? 'Register a new patient above or open patients registered from reception here.'
                 : 'Completed consultations and prescribed records from today will appear here.'
             }
             action={
@@ -299,20 +397,9 @@ export default function DoctorPage() {
                   key={p.id}
                   className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-[var(--r-tile)] p-3.5 sm:p-4 border border-[var(--line-soft)] hover:border-[var(--green-600)]/50 hover:shadow-subtle transition-all"
                 >
-                  {/* Left: Token + Avatar + Info */}
-                  <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                    {/* Token */}
-                    <div className="shrink-0 w-14 text-center bg-[var(--sage-100)] rounded-[var(--r-tile)] py-2 px-1 border-2 border-[var(--green-600)] shadow-2xs">
-                      <p className="text-[22px] leading-none font-black text-[var(--green-900)] tabular-nums">
-                        {String(p.token_number).padStart(2, '0')}
-                      </p>
-                      <p className="text-[9px] text-[var(--green-700)] mt-1 font-bold">{timeStr}</p>
-                    </div>
-
-                    <div className="w-px h-10 bg-[var(--line-soft)] shrink-0 hidden sm:block" />
-
-                    {/* Avatar + Info */}
-                    <Avatar name={p.patientName} size="md" className="shrink-0 hidden xs:flex" />
+                  {/* Left: Avatar + Patient Info + Auto Date/Time */}
+                  <div className="flex items-start sm:items-center gap-3 min-w-0">
+                    <Avatar name={p.patientName} size="md" className="shrink-0" />
 
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -327,7 +414,7 @@ export default function DoctorPage() {
                       <div className="flex items-center gap-x-2 gap-y-0.5 mt-1 text-xs text-[var(--text-muted)] flex-wrap">
                         <span className="font-mono font-semibold text-[var(--text-strong)]">{p.patientUhid}</span>
                         <span>·</span>
-                        <span>Visit: {p.visit_number}</span>
+                        <span>{formatClinicAutoDate(p.created_at) || autoDateLabel} · {timeStr}</span>
                         {p.pastVisits > 0 && (
                           <>
                             <span>·</span>
@@ -379,7 +466,7 @@ export default function DoctorPage() {
                           </span>
                         </div>
                         <Link
-                          href={`/doctor/prescribe?visitId=${p.id}&patientId=${p.patient_id}&token=${p.token_number}&name=${encodeURIComponent(
+                          href={`/doctor/prescribe?visitId=${p.id}&patientId=${p.patient_id}&name=${encodeURIComponent(
                             p.patientName
                           )}&uhid=${p.patientUhid}&age=${p.patientAge}&gender=${encodeURIComponent(
                             p.patientGender || ''

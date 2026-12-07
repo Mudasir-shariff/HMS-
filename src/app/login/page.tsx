@@ -142,9 +142,8 @@ function LoginForm() {
                 }}
                 placeholder="Enter your User ID"
                 required
-                className={`h-11 w-full rounded-[var(--r-control)] bg-white border px-3 text-base sm:text-sm text-[var(--text-body)] placeholder:text-[var(--text-faint)] focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.2)] transition-all ${
-                  fieldErrors.username ? 'border-[var(--danger)]' : 'border-[var(--line-soft)] focus:border-[var(--green-600)]'
-                }`}
+                className={`h-11 w-full rounded-[var(--r-control)] bg-white border px-3 text-base sm:text-sm text-[var(--text-body)] placeholder:text-[var(--text-faint)] focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.2)] transition-all ${fieldErrors.username ? 'border-[var(--danger)]' : 'border-[var(--line-soft)] focus:border-[var(--green-600)]'
+                  }`}
               />
               {fieldErrors.username && (
                 <p id="login-username-err" role="alert" className="text-[11px] font-medium text-[var(--danger)]">
@@ -173,9 +172,8 @@ function LoginForm() {
                   }}
                   placeholder="Enter your password"
                   required
-                  className={`h-11 w-full rounded-[var(--r-control)] bg-white border px-3 pr-10 text-base sm:text-sm text-[var(--text-body)] placeholder:text-[var(--text-faint)] focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.2)] transition-all ${
-                    fieldErrors.password ? 'border-[var(--danger)]' : 'border-[var(--line-soft)] focus:border-[var(--green-600)]'
-                  }`}
+                  className={`h-11 w-full rounded-[var(--r-control)] bg-white border px-3 pr-10 text-base sm:text-sm text-[var(--text-body)] placeholder:text-[var(--text-faint)] focus:outline-none focus:ring-[3px] focus:ring-[rgba(13,148,136,0.2)] transition-all ${fieldErrors.password ? 'border-[var(--danger)]' : 'border-[var(--line-soft)] focus:border-[var(--green-600)]'
+                    }`}
                 />
                 <button
                   type="button"

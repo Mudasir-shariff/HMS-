@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bookmark,
+  Calendar,
   CheckCircle,
   Download,
   Eye,
@@ -38,9 +39,16 @@ import {
 } from '@/lib/query/hooks';
 import { queryKeys } from '@/lib/query/keys';
 import { createClient } from '@/lib/supabase/client';
+import { registerPatientAndVisitAtomic } from '@/lib/api/mutations';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
+import { formatClinicAutoDate } from '@/lib/utils/date';
 import { generateUUID } from '@/lib/utils/quantity';
-import { normalizePatientGender } from '@/lib/utils/validation';
+import {
+  isValidIndianPhone,
+  normalizePatientGender,
+  validateQuickPatientInput,
+} from '@/lib/utils/validation';
+import { QuickPatientFields } from '@/components/doctor/QuickPatientFields';
 import {
   createCustomMedicationItem,
   createMedicationFromProduct,
@@ -134,7 +142,6 @@ function PrescribeContent() {
 
   const visitId = searchParams.get('visitId') || '';
   const patientIdParam = searchParams.get('patientId') || '';
-  const token = searchParams.get('token') || '';
   const hasExplicitUrlPatient = Boolean(searchParams.get('name') || searchParams.get('uhid'));
   const patientNameParam = searchParams.get('name') || 'Select Patient';
   const uhidParam = searchParams.get('uhid') || '—';
@@ -145,20 +152,39 @@ function PrescribeContent() {
   const stayDayNumber = searchParams.get('day') ? Number(searchParams.get('day')) : undefined;
 
   const [manualPatientId, setManualPatientId] = useState('');
-  const activeVisit = visits.find((v) => v.id === visitId);
-  const effectivePatientIdParam = patientIdParam || manualPatientId || activeVisit?.patient_id || '';
-  const activePatient = patients.find(
-    (p) => (effectivePatientIdParam && p.id === effectivePatientIdParam) || (uhidParam !== '—' && p.uhid === uhidParam)
-  );
-  const needsPatientSelection =
-    !visitId && !patientIdParam && !uaid && !hasExplicitUrlPatient && !manualPatientId;
+  const [patientEntryMode, setPatientEntryMode] = useState<'new' | 'existing'>('new');
+  const [quickName, setQuickName] = useState('');
+  const [quickAge, setQuickAge] = useState('');
+  const [quickGender, setQuickGender] = useState<PatientGender | ''>('');
+  const [quickErrors, setQuickErrors] = useState<Record<string, string>>({});
+  const [registeredContext, setRegisteredContext] = useState<{ patient: Patient; visit: Visit } | null>(null);
+  const [autoDateLabel, setAutoDateLabel] = useState('');
+
+  const activeVisit = visits.find((v) => v.id === (registeredContext?.visit.id || visitId));
+  const effectivePatientIdParam =
+    registeredContext?.patient.id || patientIdParam || manualPatientId || activeVisit?.patient_id || '';
+  const activePatient =
+    registeredContext?.patient ||
+    patients.find(
+      (p) => (effectivePatientIdParam && p.id === effectivePatientIdParam) || (uhidParam !== '—' && p.uhid === uhidParam)
+    );
+  const isStandaloneConsultation =
+    !visitId && !patientIdParam && !uaid && !hasExplicitUrlPatient && !registeredContext;
+  const usingInlineNewPatient = isStandaloneConsultation && patientEntryMode === 'new';
 
   const resolvedPatientId = activePatient?.id || effectivePatientIdParam || '';
-  const resolvedPatientName = activePatient?.name || patientNameParam;
-  const resolvedUhid = activePatient?.uhid || uhidParam;
-  const resolvedAge = activePatient?.age ?? ageParam;
+  const resolvedPatientName =
+    activePatient?.name ||
+    (usingInlineNewPatient ? quickName.trim() || 'New Patient' : patientNameParam);
+  const resolvedUhid =
+    activePatient?.uhid ||
+    (usingInlineNewPatient ? 'Auto UHID' : uhidParam);
+  const resolvedAge =
+    activePatient?.age ??
+    (usingInlineNewPatient ? (Number(quickAge) || 0) : ageParam);
   const resolvedGender: PatientGender | undefined =
-    normalizePatientGender(activePatient?.gender) ?? genderParam;
+    normalizePatientGender(activePatient?.gender) ??
+    (usingInlineNewPatient ? normalizePatientGender(quickGender) : genderParam);
 
   const matchedDoctor = doctors.find((d) => d.id === doctorId) || doctors[0];
   const rawDocName = matchedDoctor?.full_name || user?.fullName;
@@ -389,6 +415,10 @@ function PrescribeContent() {
     }
   }, [existingRx]);
 
+  useEffect(() => {
+    setAutoDateLabel(formatClinicAutoDate(existingRx?.finalised_at || existingRx?.created_at));
+  }, [existingRx?.finalised_at, existingRx?.created_at]);
+
   // Recover local offline draft if no server-finalised Rx exists
   useEffect(() => {
     if (existingRx || typeof window === 'undefined') return;
@@ -419,7 +449,11 @@ function PrescribeContent() {
   }, [draftStorageKey, existingRx]);
 
   const buildPayload = useCallback(
-    (status: PrescriptionLifecycleStatus, idempotencyKey?: string): StructuredPrescriptionPayload => {
+    (
+      status: PrescriptionLifecycleStatus,
+      idempotencyKey?: string,
+      regOverride?: { patient: Patient; visit: Visit }
+    ): StructuredPrescriptionPayload => {
       const warningsForAck: ClinicalWarningOverride[] = [];
       if (warningOverrideReason.trim()) {
         warningsForAck.push({
@@ -430,11 +464,19 @@ function PrescribeContent() {
         });
       }
 
+      const targetPatient = regOverride?.patient || activePatient;
+      const targetVisitId = regOverride?.visit.id || visitId || activeVisit?.id || undefined;
+      const targetPatientId = targetPatient?.id || resolvedPatientId || generateUUID();
+      const targetUhid = targetPatient?.uhid || resolvedUhid;
+      const targetName = targetPatient?.name || resolvedPatientName;
+      const targetAge = targetPatient?.age ?? resolvedAge;
+      const targetGender = normalizePatientGender(targetPatient?.gender) ?? resolvedGender;
+
       return {
         id: rxId,
         rxNumber,
-        visitId: visitId || activeVisit?.id || undefined,
-        patientId: resolvedPatientId || generateUUID(),
+        visitId: targetVisitId,
+        patientId: targetPatientId,
         doctorId: doctor.id,
         uaid: uaid || undefined,
         stayDayNumber,
@@ -464,13 +506,13 @@ function PrescribeContent() {
         idempotencyKey,
         doctorSnapshot: doctor,
         patientSnapshot: {
-          id: resolvedPatientId,
-          uhid: resolvedUhid,
-          name: resolvedPatientName,
-          age: resolvedAge,
-          gender: resolvedGender,
-          phone: activePatient?.phone,
-          bloodGroup: activePatient?.blood_group,
+          id: targetPatientId,
+          uhid: targetUhid,
+          name: targetName,
+          age: targetAge,
+          gender: targetGender,
+          phone: targetPatient?.phone,
+          bloodGroup: targetPatient?.blood_group,
         },
       };
     },
@@ -479,6 +521,7 @@ function PrescribeContent() {
       rxNumber,
       visitId,
       activeVisit?.id,
+      activePatient,
       resolvedPatientId,
       doctor,
       uaid,
@@ -510,8 +553,6 @@ function PrescribeContent() {
       resolvedPatientName,
       resolvedAge,
       resolvedGender,
-      activePatient?.phone,
-      activePatient?.blood_group,
     ]
   );
 
@@ -649,10 +690,10 @@ function PrescribeContent() {
     markDirty();
   }
 
-  async function persistAllergiesIfNeeded() {
-    if (resolvedPatientId && /^[0-9a-f-]{36}$/i.test(resolvedPatientId)) {
+  async function persistAllergiesIfNeeded(targetPatientId = resolvedPatientId) {
+    if (targetPatientId && /^[0-9a-f-]{36}$/i.test(targetPatientId)) {
       await savePatientAllergiesApi(
-        resolvedPatientId,
+        targetPatientId,
         allergyStatus,
         allergies.map((a) => ({
           allergenName: a.allergen_name,
@@ -668,12 +709,29 @@ function PrescribeContent() {
     options?: { openPreview?: boolean; triggerPrint?: boolean }
   ) {
     if (saveLockRef.current || isSaving) return;
-    if (needsPatientSelection) {
-      const msg = 'Please select a patient first (or open a visit from the Doctor Queue).';
-      setSaveError(msg);
-      toast.error(msg);
-      return;
+
+    let validatedQuick: { name: string; age: number; gender: PatientGender } | null = null;
+    if (isStandaloneConsultation) {
+      if (patientEntryMode === 'existing') {
+        if (!manualPatientId) {
+          const msg = 'Please select an existing patient or switch to New Patient.';
+          setSaveError(msg);
+          toast.error(msg);
+          return;
+        }
+      } else {
+        const check = validateQuickPatientInput(quickName, quickAge, quickGender);
+        if (!check.valid) {
+          setQuickErrors(check.errors);
+          setSaveError(check.firstMessage);
+          toast.error(check.firstMessage);
+          return;
+        }
+        setQuickErrors({});
+        validatedQuick = { name: check.name, age: check.age, gender: check.gender };
+      }
     }
+
     if (targetStatus === 'finalised' || targetStatus === 'amended') {
       if (!validation.validForFinalise) {
         setShowValidationErrors(true);
@@ -697,8 +755,21 @@ function PrescribeContent() {
     const idempotencyKey = `rx:${rxId}:${targetStatus}:${Date.now()}`;
 
     try {
-      await persistAllergiesIfNeeded();
-      const payload = buildPayload(targetStatus, idempotencyKey);
+      let regOverride: { patient: Patient; visit: Visit } | undefined = registeredContext || undefined;
+      if (validatedQuick && !regOverride) {
+        regOverride = await registerPatientAndVisitAtomic({
+          name: validatedQuick.name,
+          age: validatedQuick.age,
+          gender: validatedQuick.gender,
+          phone: '',
+          doctorId: doctor.id,
+          forceNewPatient: true,
+        });
+        setRegisteredContext(regOverride);
+      }
+
+      await persistAllergiesIfNeeded(regOverride?.patient.id || resolvedPatientId);
+      const payload = buildPayload(targetStatus, idempotencyKey, regOverride);
 
       const res =
         isAmending && rxId
@@ -720,6 +791,7 @@ function PrescribeContent() {
 
       if (typeof window !== 'undefined' && (finalStatus === 'finalised' || finalStatus === 'amended')) {
         localStorage.removeItem(draftStorageKey);
+        localStorage.removeItem(`hms_rx_draft:adhoc:${user?.id || 'doc'}`);
         setLocalDraftSavedAt(null);
       }
 
@@ -729,14 +801,18 @@ function PrescribeContent() {
         );
       }
 
-      if ((finalStatus === 'finalised' || finalStatus === 'amended') && (visitId || activeVisit?.id)) {
-        const targetVisitId = visitId || activeVisit!.id;
+      const activeVisitId = regOverride?.visit.id || visitId || activeVisit?.id;
+      if ((finalStatus === 'finalised' || finalStatus === 'amended') && activeVisitId) {
         queryClient.setQueriesData<Visit[]>({ queryKey: queryKeys.visits.all }, (old) =>
-          old ? old.map((v) => (v.id === targetVisitId ? { ...v, status: 'completed' } : v)) : []
+          old ? old.map((v) => (v.id === activeVisitId ? { ...v, status: 'completed' } : v)) : []
         );
         broadcastChange('prescription_created', {
           prescription: savedRx,
-          visit: activeVisit ? { ...activeVisit, status: 'completed' } : { id: targetVisitId, status: 'completed' },
+          visit: regOverride?.visit
+            ? { ...regOverride.visit, status: 'completed' }
+            : activeVisit
+            ? { ...activeVisit, status: 'completed' }
+            : { id: activeVisitId, status: 'completed' },
         });
       }
 
@@ -894,9 +970,9 @@ function PrescribeContent() {
                   </a>
                 )}
 
-                {activePatient?.phone && (
+                {isValidIndianPhone(activePatient?.phone) && (
                   <a
-                    href={`https://wa.me/91${activePatient.phone}?text=${waText}`}
+                    href={`https://wa.me/91${activePatient!.phone}?text=${waText}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center justify-center gap-1.5 min-h-[36px] h-9 px-3 rounded-[var(--r-control)] bg-[#25D366] text-white text-xs font-semibold"
@@ -978,7 +1054,6 @@ function PrescribeContent() {
           hospitalAddress={settings?.address}
           hospitalPhone={settings?.phone}
           issuedAt={existingRx?.finalised_at || existingRx?.created_at}
-          token={token || undefined}
         />
 
         {/* Amend Finalised Rx Dialog */}
@@ -1077,12 +1152,16 @@ function PrescribeContent() {
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-base sm:text-xl font-bold text-[var(--text-strong)]">
-                {token
-                  ? `Token #${String(token).padStart(2, '0')}`
-                  : uaid
-                    ? `IP Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
-                    : 'New Prescription'}
+                {uaid
+                  ? `IP Rx · ${uaid}${stayDayNumber ? ` (Day ${stayDayNumber})` : ''}`
+                  : 'Prescription'}
               </h1>
+              {autoDateLabel && (
+                <span className="inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-white border border-[var(--line-soft)] text-[var(--text-strong)]">
+                  <Calendar size={11} className="text-[var(--green-700)]" />
+                  {autoDateLabel}
+                </span>
+              )}
               {localDraftSavedAt ? (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">
                   Draft {new Date(localDraftSavedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
@@ -1094,8 +1173,21 @@ function PrescribeContent() {
               )}
             </div>
             <p className="text-xs text-[var(--text-muted)] break-words">
-              <strong>{resolvedPatientName}</strong> ({resolvedAge}y
-              {resolvedGender ? ` · ${resolvedGender}` : ''} · {resolvedUhid})
+              <strong>{resolvedPatientName}</strong>
+              {(resolvedAge > 0 || resolvedGender || resolvedUhid !== '—') && (
+                <>
+                  {' '}
+                  (
+                  {[
+                    resolvedAge > 0 ? `${resolvedAge}y` : '',
+                    resolvedGender || '',
+                    resolvedUhid !== '—' ? resolvedUhid : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  )
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -1124,37 +1216,123 @@ function PrescribeContent() {
         </div>
       </div>
 
-      {/* Standalone Patient Selector when opened without a Visit/Patient context */}
-      {!visitId && !patientIdParam && !uaid && !hasExplicitUrlPatient && patients.length > 0 && (
-        <Card className="!p-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-xs font-bold text-[var(--text-strong)]">
-              {needsPatientSelection ? 'Select Patient *' : 'Patient'}
-            </p>
-            <select
-              value={manualPatientId}
-              onChange={(e) => {
-                setManualPatientId(e.target.value);
-                markDirty();
-              }}
-              className="h-10 sm:h-9 w-full sm:w-80 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs font-semibold"
-            >
-              <option value="">-- Choose a patient --</option>
-              {patients.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.uhid} · {p.age}y)
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Standalone Patient Entry / Registration directly in Doctor Portal */}
+      {!visitId && !patientIdParam && !uaid && !hasExplicitUrlPatient && (
+        <Card className="!p-3 sm:!p-3.5 border-[var(--green-600)]/20">
+          {registeredContext ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 font-bold text-[10px]">
+                  REGISTERED
+                </span>
+                <strong className="text-[var(--text-strong)]">{registeredContext.patient.name}</strong>
+                <span className="text-[var(--text-muted)]">
+                  {registeredContext.patient.age}y · {registeredContext.patient.gender} · UHID:{' '}
+                  <strong className="font-mono text-[var(--text-strong)]">{registeredContext.patient.uhid}</strong>
+                </span>
+              </div>
+              {autoDateLabel && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-muted)]">
+                  <Calendar size={12} /> {autoDateLabel}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[var(--text-strong)]">
+                  Patient Registration (Auto Date · Auto UHID)
+                </p>
+                {patients.length > 0 && (
+                  <div className="inline-flex rounded-[var(--r-pill)] bg-[var(--bg-tile)] p-0.5 border border-[var(--line-soft)] text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPatientEntryMode('new');
+                        setManualPatientId('');
+                      }}
+                      className={clsx(
+                        'px-2.5 py-1 rounded-[var(--r-pill)] font-semibold cursor-pointer transition-colors',
+                        patientEntryMode === 'new'
+                          ? 'bg-[var(--green-900)] text-white'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                      )}
+                    >
+                      New Patient
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPatientEntryMode('existing');
+                        setQuickErrors({});
+                      }}
+                      className={clsx(
+                        'px-2.5 py-1 rounded-[var(--r-pill)] font-semibold cursor-pointer transition-colors',
+                        patientEntryMode === 'existing'
+                          ? 'bg-[var(--green-900)] text-white'
+                          : 'text-[var(--text-muted)] hover:text-[var(--text-strong)]'
+                      )}
+                    >
+                      Existing ({patients.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {patientEntryMode === 'new' ? (
+                <QuickPatientFields
+                  name={quickName}
+                  age={quickAge}
+                  gender={quickGender}
+                  autoDateLabel={autoDateLabel}
+                  errors={quickErrors}
+                  disabled={isLocked}
+                  onNameChange={(val) => {
+                    setQuickName(val);
+                    if (quickErrors.name) setQuickErrors((prev) => ({ ...prev, name: '' }));
+                    markDirty();
+                  }}
+                  onAgeChange={(val) => {
+                    setQuickAge(val);
+                    if (quickErrors.age) setQuickErrors((prev) => ({ ...prev, age: '' }));
+                    markDirty();
+                  }}
+                  onGenderChange={(g) => {
+                    setQuickGender(g);
+                    if (quickErrors.gender) setQuickErrors((prev) => ({ ...prev, gender: '' }));
+                    markDirty();
+                  }}
+                />
+              ) : (
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text-muted)]">Select Existing Patient *</span>
+                  <select
+                    value={manualPatientId}
+                    onChange={(e) => {
+                      setManualPatientId(e.target.value);
+                      markDirty();
+                    }}
+                    className="h-10 sm:h-9 w-full sm:w-80 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs font-semibold"
+                  >
+                    <option value="">-- Choose a patient --</option>
+                    {patients.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.uhid} · {p.age}y{p.gender ? ` · ${p.gender}` : ''})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
         </Card>
       )}
 
-      {/* Card 1: Compact Diagnosis + Inline Allergy Status */}
+      {/* Card 1: Diagnosis (Larger) + Inline Allergy Status */}
       <Card className="!p-3">
         <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 text-xs min-w-0">
           <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2">
-            <label htmlFor="rx-diagnosis" className="text-[11px] font-bold text-[var(--text-strong)] shrink-0">
+            <label htmlFor="rx-diagnosis" className="text-xs sm:text-sm font-bold text-[var(--text-strong)] shrink-0">
               Diagnosis:
             </label>
             <input
@@ -1167,7 +1345,7 @@ function PrescribeContent() {
                 markDirty();
               }}
               placeholder="Optional diagnosis..."
-              className="h-10 sm:h-9 w-full min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-2.5 text-base sm:text-xs focus:outline-none focus:border-[var(--green-600)]"
+              className="h-11 sm:h-10 w-full min-w-0 rounded-[var(--r-control)] border border-[var(--line-soft)] bg-white px-3 text-base sm:text-sm font-semibold focus:outline-none focus:border-[var(--green-600)]"
             />
           </div>
 
@@ -1624,7 +1802,7 @@ function PrescribeContent() {
         <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
           <div className="hidden sm:block text-xs text-[var(--text-muted)]">
             <strong className="text-[var(--text-strong)]">
-              {token ? `Token #${String(token).padStart(2, '0')}` : uaid ? `UAID ${uaid}` : resolvedPatientName}
+              {uaid ? `UAID ${uaid}` : resolvedPatientName}
             </strong>{' '}
             · {items.length} meds · {labTests.length} tests
           </div>

@@ -4,6 +4,7 @@ import {
   formatAllergySummary,
   formatStructuredMedicationRow,
 } from '@/lib/prescriptions/formatting';
+import { formatClinicDateTime } from '@/lib/utils/date';
 import type { StructuredPrescriptionPayload } from '@/lib/prescriptions/types';
 
 interface PrescriptionDocumentProps {
@@ -25,21 +26,8 @@ export function PrescriptionDocument({
   hospitalAddress = 'Ward No. 10, Near Rama Mandir Road, NR Extension, Chintamani, Karnataka',
   hospitalPhone = '',
   issuedAt,
-  token,
 }: PrescriptionDocumentProps) {
-  const dateObj = new Date(issuedAt || Date.now());
-  const dateStr = dateObj.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  });
-  const timeStr = dateObj.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: 'Asia/Kolkata',
-  });
+  const { dateStr, timeStr } = formatClinicDateTime(issuedAt);
 
   const rows = data.items.map(formatStructuredMedicationRow);
   const showDoseColumn = data.items.some((it) => Boolean(it.prescribedDose?.trim()));
@@ -130,14 +118,14 @@ export function PrescriptionDocument({
         <div className="py-1.5 border-b border-dashed border-black text-[10px] space-y-0.5 avoid-break">
           <div className="flex justify-between gap-2">
             <span>Patient: <strong>{data.patientSnapshot.name}</strong></span>
-            <span>{data.patientSnapshot.age}Y / {data.patientSnapshot.gender || '—'}</span>
+            <span>{data.patientSnapshot.age ? `${data.patientSnapshot.age}Y` : ''}{data.patientSnapshot.gender ? ` / ${data.patientSnapshot.gender}` : ''}</span>
           </div>
           <div className="flex justify-between gap-2">
             <span>UHID: <strong>{data.patientSnapshot.uhid}</strong></span>
-            <span>{data.rxNumber || (token ? `Token #${token}` : '')}</span>
+            <span>{data.rxNumber || ''}</span>
           </div>
           <div className="text-[9px] text-gray-700">
-            {dateStr} · {timeStr}
+            Date: <strong>{dateStr}</strong> · {timeStr}
           </div>
           {data.allergyStatus !== 'not_recorded' && (
             <div className="text-[9px] font-medium">
@@ -155,9 +143,9 @@ export function PrescriptionDocument({
         </div>
 
         {data.diagnosis?.trim() && (
-          <div className="py-1.5 border-b border-dashed border-black text-[10px] avoid-break">
+          <div className="py-1.5 border-b border-dashed border-black text-[11px] avoid-break">
             <span className="font-bold uppercase">Diagnosis: </span>
-            <span>{data.diagnosis}</span>
+            <span className="font-bold">{data.diagnosis}</span>
           </div>
         )}
 
@@ -290,44 +278,36 @@ export function PrescriptionDocument({
           </div>
         </div>
 
-        {/* 2. Patient & Consultation Metadata */}
+        {/* 2. Patient & Consultation Metadata (Auto Date · No Mobile / No Token) */}
         <div className="mt-3 rounded border border-slate-300 bg-slate-50/70 px-3 sm:px-3.5 py-2.5 text-xs avoid-break">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-4 gap-y-1.5">
             <div>
               <span className="text-slate-500">Patient: </span>
               <strong className="font-bold text-slate-900">{data.patientSnapshot.name}</strong>
             </div>
-            <div>
+            <div className="sm:text-right print:text-right">
               <span className="text-slate-500">Age / Sex: </span>
               <strong className="font-semibold text-slate-900">
-                {data.patientSnapshot.age} Y{data.patientSnapshot.gender ? ` / ${data.patientSnapshot.gender}` : ''}
+                {data.patientSnapshot.age ? `${data.patientSnapshot.age} Y` : '—'}
+                {data.patientSnapshot.gender ? ` / ${data.patientSnapshot.gender}` : ''}
               </strong>
             </div>
-            <div className="sm:text-right">
+            <div>
               <span className="text-slate-500">UHID: </span>
               <strong className="font-mono font-bold text-slate-900">{data.patientSnapshot.uhid}</strong>
             </div>
-            <div>
-              <span className="text-slate-500">Mobile: </span>
-              <span className="font-medium text-slate-800">{data.patientSnapshot.phone || '—'}</span>
-            </div>
-            <div>
-              {token ? (
-                <>
-                  <span className="text-slate-500">Token No.: </span>
-                  <strong className="font-mono font-semibold text-slate-900">#{String(token).padStart(2, '0')}</strong>
-                </>
-              ) : data.uaid ? (
-                <>
-                  <span className="text-slate-500">IP UAID: </span>
-                  <strong className="font-mono font-semibold text-slate-900">{data.uaid}</strong>
-                </>
-              ) : null}
-            </div>
-            <div className="sm:text-right text-slate-700">
-              {dateStr} · {timeStr}
+            <div className="sm:text-right print:text-right text-slate-700">
+              <span className="text-slate-500">Date: </span>
+              <strong className="font-semibold text-slate-900">{dateStr}</strong>
+              <span className="text-slate-600"> · {timeStr}</span>
             </div>
           </div>
+          {data.uaid && (
+            <div className="mt-1.5 pt-1 border-t border-slate-200/80 text-[11px]">
+              <span className="text-slate-500">IP UAID: </span>
+              <strong className="font-mono font-semibold text-slate-900">{data.uaid}</strong>
+            </div>
+          )}
         </div>
 
         {/* 3. Explicit Allergy Status Banner (Shown When Recorded) */}
@@ -368,13 +348,19 @@ export function PrescriptionDocument({
           </div>
         )}
 
-        {/* 5. Diagnosis (Only Displayed When Entered by Doctor — Never Placeholder) */}
+        {/* 5. Diagnosis (Larger Emphasis Font — Only Displayed When Entered) */}
         {data.diagnosis?.trim() && (
-          <div className="py-2 border-b border-slate-200 avoid-break">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 mr-2">
+          <div className="py-2.5 border-b border-slate-200 avoid-break">
+            <span className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-slate-600 mr-2">
               Diagnosis:
             </span>
-            <span className="text-xs sm:text-[13px] font-bold text-slate-900">{data.diagnosis}</span>
+            <span
+              className={`font-bold text-slate-950 leading-snug ${
+                paperSize === 'A5' ? 'text-[14px] sm:text-[15px]' : 'text-[15px] sm:text-[16px]'
+              }`}
+            >
+              {data.diagnosis}
+            </span>
           </div>
         )}
 

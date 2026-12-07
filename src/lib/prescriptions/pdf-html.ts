@@ -3,6 +3,7 @@ import {
   formatAllergySummary,
   formatStructuredMedicationRow,
 } from './formatting';
+import { formatClinicDateTime } from '../utils/date';
 import type {
   AllergyStatus,
   PatientAllergyRecord,
@@ -83,19 +84,7 @@ export function renderPrescriptionPrintHtml(
     .filter(Boolean);
 
   const labTests = Array.isArray(rx.lab_tests) ? rx.lab_tests.map((l) => l.test_name).filter(Boolean) : [];
-  const dateObj = new Date(rx.finalised_at || rx.created_at || Date.now());
-  const dateStr = dateObj.toLocaleDateString('en-IN', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  });
-  const timeStr = dateObj.toLocaleTimeString('en-IN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: true,
-    timeZone: 'Asia/Kolkata',
-  });
+  const { dateStr, timeStr } = formatClinicDateTime(rx.finalised_at || rx.created_at);
 
   let followUpDisplay = '';
   if (rx.follow_up_date) {
@@ -174,7 +163,8 @@ export function renderPrescriptionPrintHtml(
     .muted { color: #475569; font-size: 11px; }
     .doc-box { text-align: right; flex-shrink: 0; }
     .doc-name { font-size: 14px; font-weight: 700; margin: 0; }
-    .patient-grid { margin-top: 10px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; padding: 8px 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px 12px; font-size: 11.5px; }
+    .patient-grid { margin-top: 10px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; padding: 8px 10px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 14px; font-size: 11.5px; }
+    .diagnosis-text { font-size: ${paper === 'thermal' ? '10.5pt' : paper === 'A5' ? '11.5pt' : '12.5pt'}; font-weight: 700; color: #0f172a; line-height: 1.35; margin-top: 2px; }
     .allergy-strip { margin-top: 8px; padding: 6px 10px; border-radius: 4px; font-size: 11px; border: 1px solid ${allergyStatus === 'documented' ? '#fca5a5' : '#cbd5e1'}; background: ${allergyStatus === 'documented' ? '#fef2f2' : '#f8fafc'}; color: ${allergyStatus === 'documented' ? '#991b1b' : '#334155'}; }
     .section { margin-top: 10px; padding-bottom: 8px; border-bottom: 1px solid #e2e8f0; page-break-inside: avoid; break-inside: avoid; }
     .box-section { margin-top: 10px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 8px 10px; font-size: 11.5px; page-break-inside: avoid; break-inside: avoid; }
@@ -230,11 +220,10 @@ export function renderPrescriptionPrintHtml(
 
   <div class="patient-grid">
     <div><span class="muted">Patient:</span> <strong>${esc(patSnap.name || 'Patient')}</strong></div>
-    <div><span class="muted">Age / Sex:</span> <strong>${esc(patSnap.age ?? '')}${patSnap.age ? ' Y' : ''}${patSnap.gender ? ` / ${esc(patSnap.gender)}` : ''}</strong></div>
-    <div style="text-align:right;"><span class="muted">UHID:</span> <strong>${esc(patSnap.uhid || '')}</strong></div>
-    <div><span class="muted">Mobile:</span> ${esc(patSnap.phone || '—')}</div>
-    <div>${options.tokenNumber ? `<span class="muted">Token No.:</span> <strong>#${esc(String(options.tokenNumber).padStart(2, '0'))}</strong>` : rx.uaid ? `<span class="muted">IP UAID:</span> <strong>${esc(rx.uaid)}</strong>` : ''}</div>
-    <div style="text-align:right;">${esc(dateStr)} · ${esc(timeStr)}</div>
+    <div style="text-align:right;"><span class="muted">Age / Sex:</span> <strong>${patSnap.age ? `${esc(patSnap.age)} Y` : '—'}${patSnap.gender ? ` / ${esc(patSnap.gender)}` : ''}</strong></div>
+    <div><span class="muted">UHID:</span> <strong>${esc(patSnap.uhid || '')}</strong></div>
+    <div style="text-align:right;"><span class="muted">Date:</span> <strong>${esc(dateStr)}</strong> · ${esc(timeStr)}</div>
+    ${rx.uaid ? `<div style="grid-column: 1 / -1;"><span class="muted">IP UAID:</span> <strong>${esc(rx.uaid)}</strong></div>` : ''}
   </div>
 
   ${allergyStatus !== 'not_recorded' ? `<div class="allergy-strip"><strong>Allergy Status:</strong> ${esc(allergyText)}</div>` : ''}
@@ -244,7 +233,7 @@ export function renderPrescriptionPrintHtml(
   ${rx.current_medications?.trim() ? `<div class="section"><div class="label">Current Medications</div><div>${esc(rx.current_medications)}</div></div>` : ''}
   ${vitalParts.length > 0 ? `<div class="section"><div class="label">Vitals</div><div>${vitalParts.join(' &nbsp;|&nbsp; ')}</div></div>` : ''}
   ${rx.clinical_examination?.trim() ? `<div class="section"><div class="label">Clinical Examination</div><div>${esc(rx.clinical_examination)}</div></div>` : ''}
-  ${rx.diagnosis?.trim() ? `<div class="section"><div class="label">Diagnosis</div><div><strong>${esc(rx.diagnosis)}</strong></div></div>` : ''}
+  ${rx.diagnosis?.trim() ? `<div class="section"><div class="label">Diagnosis</div><div class="diagnosis-text">${esc(rx.diagnosis)}</div></div>` : ''}
 
   ${rowsHtml ? `
   <div style="margin-top: 12px;">

@@ -525,4 +525,30 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     const afterDelete = await listCustomFormularyMedicines();
     expect(afterDelete.some((m) => m.id === first.medicine.id)).toBe(false);
   });
+
+  it('omits mobile and token from prescription HTML while keeping Date and enlarged diagnosis text', async () => {
+    const product = searchFormulary('Paracetamol', 'tablet')[0];
+    const tab = {
+      ...createMedicationFromProduct(product, 0),
+      prescribedDose: '',
+      morning: true,
+      foodRelation: 'after_food' as const,
+      durationValue: 3,
+    };
+    const payload = makeBasePayload([tab], {
+      diagnosis: 'Acute Lumbar Strain',
+    });
+    const saved = await savePrescriptionOnServer(payload, SYNTHETIC_DOCTOR);
+    const html = renderPrescriptionPrintHtml(saved.prescription, {
+      paperSize: 'A4',
+      tokenNumber: 12,
+    });
+
+    expect(html).not.toContain('Mobile:');
+    expect(html).not.toContain('Token No.:');
+    expect(html).toContain('Date:');
+    expect(html).toContain('class="diagnosis-text"');
+    expect(html).toContain('font-size: 12.5pt');
+    expect(html).toContain('Acute Lumbar Strain');
+  });
 });
