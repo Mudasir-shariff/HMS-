@@ -4,6 +4,7 @@ import {
   formatStructuredMedicationRow,
 } from './formatting';
 import { CLINIC_BRANDING, resolveClinicBranding } from '../clinic-branding';
+import { HOSPITAL_LOGO_DATA_URI } from '../hospital-logo-data';
 import { LOCATION_QR_DATA_URI } from '../location-qr-data';
 import { formatClinicDateTime } from '../utils/date';
 import type {
@@ -167,7 +168,7 @@ export function renderPrescriptionPrintHtml(
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; line-height: 1.4; padding: 8px; margin: 0 auto; background: #ffffff; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     .header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; border-bottom: 2px solid #0f5132; padding-bottom: 10px; }
     .header-brand { display: flex; align-items: flex-start; gap: ${paper === 'thermal' ? '8px' : '12px'}; min-width: 0; }
-    .rk-logo { font-family: 'Roboto', sans-serif; font-weight: 700; font-size: ${paper === 'thermal' ? '22px' : paper === 'A5' ? '34px' : '42px'}; line-height: 1; letter-spacing: -0.03em; color: #DC2626 !important; border: none !important; outline: none !important; background: transparent !important; padding: 0; margin: 0; flex-shrink: 0; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    .hospital-logo { width: ${paper === 'thermal' ? '34px' : paper === 'A5' ? '50px' : '58px'}; height: ${paper === 'thermal' ? '34px' : paper === 'A5' ? '50px' : '58px'}; object-fit: contain; border: none !important; outline: none !important; box-shadow: none !important; background: transparent !important; padding: 0; margin: 0; flex-shrink: 0; display: block; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
     .clinic-name { font-size: 18px; font-weight: 800; color: #0f5132; margin: 0; text-transform: uppercase; }
     .clinic-sub { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #1e293b; text-transform: uppercase; margin: 2px 0 0; }
     .consultants-strip { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; padding: 6px 0; border-bottom: 1px solid #cbd5e1; font-size: 10px; line-height: 1.3; }
@@ -221,7 +222,7 @@ export function renderPrescriptionPrintHtml(
   <div class="rx-body">
   <div class="header">
     <div class="header-brand">
-      <span class="rk-logo" aria-label="RK Logo">RK</span>
+      <img class="hospital-logo" src="${HOSPITAL_LOGO_DATA_URI}" alt="Radhakrishna Hospital Logo" />
       <div>
         <h1 class="clinic-name">${esc(branding.hospitalName)}</h1>
         <p class="clinic-sub">${esc(branding.subtitle)}</p>

@@ -504,15 +504,22 @@ function PrescribeContent() {
         amendmentReason: isAmending ? amendmentReason : undefined,
         cancelledReason,
         idempotencyKey,
-        doctorSnapshot: doctor,
+        doctorSnapshot: {
+          ...doctor,
+          qualification: doctor.qualification || undefined,
+          specialization: doctor.specialization || undefined,
+          regNumber: doctor.regNumber || undefined,
+          consultationRoom: doctor.consultationRoom || undefined,
+          phone: doctor.phone || undefined,
+        },
         patientSnapshot: {
           id: targetPatientId,
           uhid: targetUhid,
           name: targetName,
           age: targetAge,
-          gender: targetGender,
-          phone: targetPatient?.phone,
-          bloodGroup: targetPatient?.blood_group,
+          gender: targetGender || undefined,
+          phone: targetPatient?.phone || undefined,
+          bloodGroup: targetPatient?.blood_group || undefined,
         },
       };
     },
@@ -811,8 +818,8 @@ function PrescribeContent() {
           visit: regOverride?.visit
             ? { ...regOverride.visit, status: 'completed' }
             : activeVisit
-            ? { ...activeVisit, status: 'completed' }
-            : { id: activeVisitId, status: 'completed' },
+              ? { ...activeVisit, status: 'completed' }
+              : { id: activeVisitId, status: 'completed' },
         });
       }
 

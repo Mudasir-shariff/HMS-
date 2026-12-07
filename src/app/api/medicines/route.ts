@@ -12,8 +12,8 @@ import { CLINIC_DOSAGE_FORM_CATEGORIES } from '@/lib/prescriptions/types';
 const CreateMedicineSchema = z.object({
   displayName: z.string().trim().min(1, 'Medicine name is required.').max(200),
   dosageForm: z.enum(CLINIC_DOSAGE_FORM_CATEGORIES).default('tablet'),
-  genericName: z.string().trim().max(200).optional(),
-  brandName: z.string().trim().max(200).optional(),
+  genericName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().max(200).optional()),
+  brandName: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().max(200).optional()),
 });
 
 export async function GET(request: NextRequest) {

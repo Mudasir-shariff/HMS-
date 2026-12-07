@@ -18,6 +18,7 @@ import {
   getPrescriptionById,
   listCustomFormularyMedicines,
   saveFormularyMedicine,
+  SavePrescriptionSchema,
   savePrescriptionOnServer,
   type AuthenticatedStaff,
 } from '../src/lib/prescriptions/server';
@@ -364,8 +365,8 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(html).toContain('<thead>');
     expect(html).toContain('display: table-header-group');
     expect(html).toContain('min-height: 277mm');
-    expect(html).toContain('class="rk-logo"');
-    expect(html).toContain('color: #DC2626 !important; border: none !important;');
+    expect(html).toContain('class="hospital-logo"');
+    expect(html).toContain('border: none !important; outline: none !important; box-shadow: none !important;');
     expect(html).toContain('Morning &amp; Night · After food');
     expect(html).not.toContain('1-0-1');
     expect(html).not.toContain('opti-x');
@@ -556,6 +557,53 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(html).toContain('24 X 7 MATERNITY &amp; EMERGENCY TRAUMA CARE');
     expect(html).toContain('YESHASVINI SCHEME AVAILABLE');
     expect(html).toContain('Scan for Location');
+    expect(html).toContain('class="hospital-logo"');
     expect(html).toContain('data:image/png;base64,');
+  });
+
+  it('accepts null values from nullable database columns without throwing Zod expected string received null errors', () => {
+    const product = searchFormulary('Paracetamol', 'tablet')[0];
+    const tab = createMedicationFromProduct(product, 0);
+    tab.morning = true;
+    tab.foodRelation = 'after_food';
+    tab.durationValue = 3;
+
+    const dbNullPayload = {
+      ...makeBasePayload([tab]),
+      rxNumber: null,
+      diagnosis: null,
+      advice: null,
+      followUpDate: null,
+      vitals: { bp: null, pulse: null },
+      doctorSnapshot: {
+        id: SYNTHETIC_DOCTOR.userId,
+        fullName: SYNTHETIC_DOCTOR.displayName,
+        qualification: null,
+        specialization: null,
+        regNumber: null,
+        consultationRoom: null,
+        phone: null,
+      },
+      patientSnapshot: {
+        id: 'patient-1',
+        uhid: 'H-1001',
+        name: 'Patient Zero',
+        age: 35,
+        gender: null,
+        phone: null,
+        bloodGroup: null,
+      },
+      items: [
+        {
+          ...tab,
+          brandName: null,
+          prescribedDose: null,
+          specialInstructions: null,
+        },
+      ],
+    };
+
+    const parsed = SavePrescriptionSchema.safeParse(dbNullPayload);
+    expect(parsed.success).toBe(true);
   });
 });

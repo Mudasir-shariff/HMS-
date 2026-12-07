@@ -9,13 +9,19 @@ import {
   saveDoctorTemplate,
 } from '@/lib/prescriptions/server';
 
+const optStr = (max: number) =>
+  z.preprocess((v) => (v === null ? undefined : v), z.string().trim().max(max).optional());
+
 const CreateTemplateSchema = z.object({
   name: z.string().trim().min(1).max(120),
   template_type: z.enum(['prescription', 'advice', 'restriction']).default('prescription'),
-  diagnosis: z.string().trim().max(500).optional(),
-  diagnosis_type: z.enum(['provisional', 'confirmed']).optional(),
-  advice: z.string().trim().max(2000).optional(),
-  activity_restrictions: z.string().trim().max(1500).optional(),
+  diagnosis: optStr(500),
+  diagnosis_type: z.preprocess(
+    (v) => (v === null ? undefined : v),
+    z.enum(['provisional', 'confirmed']).optional()
+  ),
+  advice: optStr(2000),
+  activity_restrictions: optStr(1500),
   items_snapshot: z.array(MedicationItemSchema).default([]),
   lab_tests: z.array(z.string().max(200)).default([]),
   is_shared: z.boolean().default(false),

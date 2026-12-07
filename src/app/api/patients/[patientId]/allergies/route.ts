@@ -14,7 +14,7 @@ const SaveAllergiesSchema = z.object({
     .array(
       z.object({
         allergenName: z.string().trim().min(1).max(160),
-        reaction: z.string().trim().max(240).optional(),
+        reaction: z.preprocess((v) => (v === null ? undefined : v), z.string().trim().max(240).optional()),
         severity: z.enum(['mild', 'moderate', 'severe']).default('moderate'),
       })
     )
