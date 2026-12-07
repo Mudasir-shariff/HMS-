@@ -187,8 +187,7 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(syrupBad.errors.some((e) => e.code === 'INVALID_DOSE_UNIT')).toBe(true);
     syrup.doseUnit = 'ml';
 
-    const eyeProd = VERIFIED_FORMULARY.find((p) => p.dosageForm === 'eye_drops')!;
-    const eye = createMedicationFromProduct(eyeProd);
+    const eye = createCustomMedicationItem('Moxifloxacin 0.5% Eye Drops', 'eye_drops');
     eye.prescribedDose = '1';
     eye.doseUnit = 'drops';
     eye.frequencyType = 'interval';
@@ -199,8 +198,7 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(eyeMissingLat.errors.some((e) => e.code === 'MISSING_LATERALITY')).toBe(true);
     eye.laterality = 'left';
 
-    const creamProd = VERIFIED_FORMULARY.find((p) => p.dosageForm === 'cream')!;
-    const cream = createMedicationFromProduct(creamProd);
+    const cream = createCustomMedicationItem('Topical Cream', 'cream');
     cream.morning = true;
     cream.night = true;
     cream.durationValue = 7;
@@ -406,7 +404,8 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     expect(searchFormulary('Aceclofenac', 'tablet').length).toBeGreaterThan(0);
   });
 
-  it('keeps formulary bottle volumes separate from strength and avoids ambiguous IV / IM routes', () => {
+  it('keeps formulary strictly at original 120 medicines, preserves bottle volumes, and avoids ambiguous IV / IM routes', () => {
+    expect(VERIFIED_FORMULARY).toHaveLength(120);
     const syrups = searchFormulary('Becosules', 'syrup');
     expect(syrups.length).toBeGreaterThan(0);
     expect(syrups[0].volumeValue).toBe('100');

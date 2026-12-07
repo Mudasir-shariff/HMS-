@@ -75,9 +75,25 @@ export function MedicineSearchPanel({
     inputRef.current?.focus();
   }
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<DosageFormCategory, number>();
+    for (const p of VERIFIED_FORMULARY) {
+      counts.set(p.dosageForm, (counts.get(p.dosageForm) || 0) + 1);
+    }
+    return counts;
+  }, []);
+
+  const orderedCategories = useMemo(
+    () => [
+      ...DOSAGE_FORM_CATEGORIES.filter((c) => (categoryCounts.get(c) || 0) > 0),
+      ...DOSAGE_FORM_CATEGORIES.filter((c) => (categoryCounts.get(c) || 0) === 0),
+    ],
+    [categoryCounts]
+  );
+
   return (
     <div className="space-y-2.5">
-      {/* Always-Visible Category Quick Tabs (1-Click Browse Tablets, Syrups, Injections, Inhalers, etc.) */}
+      {/* Always-Visible Category Quick Tabs (Populated Categories First, Custom Entry Ready) */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         <button
           type="button"
@@ -96,26 +112,30 @@ export function MedicineSearchPanel({
         >
           All ({VERIFIED_FORMULARY.length})
         </button>
-        {DOSAGE_FORM_CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            type="button"
-            disabled={disabled}
-            onClick={() => {
-              setCategoryFilter(cat);
-              setQuickMode('all');
-              setOpen(true);
-            }}
-            className={clsx(
-              'px-2.5 py-1.5 rounded-[var(--r-pill)] text-[11px] font-semibold border shrink-0 cursor-pointer transition-colors',
-              categoryFilter === cat && open
-                ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
-                : 'bg-white text-[var(--text-body)] border-[var(--line-soft)] hover:border-[var(--green-600)] hover:text-[var(--green-900)]'
-            )}
-          >
-            {CATEGORY_CONFIG[cat].label}
-          </button>
-        ))}
+        {orderedCategories.map((cat) => {
+          const count = categoryCounts.get(cat) || 0;
+          return (
+            <button
+              key={cat}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setCategoryFilter(cat);
+                setQuickMode('all');
+                setOpen(true);
+              }}
+              className={clsx(
+                'px-2.5 py-1.5 rounded-[var(--r-pill)] text-[11px] font-semibold border shrink-0 cursor-pointer transition-colors',
+                categoryFilter === cat && open
+                  ? 'bg-[var(--green-900)] text-white border-[var(--green-900)]'
+                  : 'bg-white text-[var(--text-body)] border-[var(--line-soft)] hover:border-[var(--green-600)] hover:text-[var(--green-900)]'
+              )}
+            >
+              {CATEGORY_CONFIG[cat].label}
+              {count > 0 ? ` (${count})` : ''}
+            </button>
+          );
+        })}
       </div>
 
       {/* Quick Filter Strips: All / Favourites / Frequently Prescribed / Recent + Custom Button */}
