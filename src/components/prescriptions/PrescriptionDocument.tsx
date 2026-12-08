@@ -118,7 +118,7 @@ export function PrescriptionDocument({
           <div className="text-center space-y-0.5">
             <p className="text-[8.5px] text-gray-700 leading-snug">{branding.address}</p>
             <p className="text-[8.5px] text-gray-700 font-semibold">
-              M: {branding.phone} · {branding.email}
+              Ph : {branding.phone} · {branding.email}
             </p>
             <p className="text-[10px] font-bold uppercase pt-1 border-t border-dotted border-gray-400">
               OPD PRESCRIPTION {data.status !== 'finalised' ? `(${data.status.toUpperCase()})` : ''}
@@ -263,7 +263,7 @@ export function PrescriptionDocument({
               </p>
               <p className="text-[11px] text-slate-700 mt-1 max-w-md leading-snug">{branding.address}</p>
               <p className="text-[11px] text-slate-800 font-semibold mt-0.5">
-                M: {branding.phone} · Email: {branding.email}
+                Ph : {branding.phone} · Email: {branding.email}
               </p>
             </div>
           </div>
@@ -639,7 +639,7 @@ export function PrescriptionDocument({
             <p className="font-semibold">{branding.address}</p>
             <p className="text-slate-700">{branding.email}</p>
             <p className="font-bold text-slate-950 mt-0.5">
-              M: {branding.phone} &nbsp; {branding.subtitle}
+              Ph : {branding.phone} &nbsp; {branding.subtitle}
             </p>
             <p className="text-[9.5px] text-slate-700 mt-0.5">{CLINIC_BRANDING.opdTimingsKannada}</p>
           </div>

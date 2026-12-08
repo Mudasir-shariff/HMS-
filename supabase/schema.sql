@@ -472,7 +472,7 @@ CREATE TABLE IF NOT EXISTS public.hospital_settings (
   hospital_name           TEXT NOT NULL DEFAULT 'RADHAKRISHNA HOSPITAL',
   tagline                 TEXT DEFAULT 'Excellence in Healthcare',
   hospital_logo_url       TEXT,
-  address                 TEXT DEFAULT 'Ward No. 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI-563 125',
+  address                 TEXT DEFAULT 'Ward No 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI',
   phone                   TEXT DEFAULT '8618543336',
   email                   TEXT DEFAULT 'radhakrishnahospital9@gmail.com',
   registration_fee        NUMERIC DEFAULT 100,
@@ -1149,6 +1149,19 @@ INSERT INTO public.doctors (
   is_available = TRUE,
   deleted_at = NULL,
   updated_at = NOW();
+
+UPDATE public.hospital_settings
+SET address = 'Ward No 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI',
+    phone = '8618543336',
+    email = 'radhakrishnahospital9@gmail.com',
+    prescription_header = '24 X 7 MATERNITY & EMERGENCY TRAUMA CARE',
+    updated_at = NOW()
+WHERE address IS NULL
+   OR address ILIKE '%Healthcare Road%'
+   OR address ILIKE '%Bengaluru%'
+   OR address ILIKE '%560001%'
+   OR phone = '080-23456789'
+   OR email = 'contact@radhakrishnahospital.com';
 
 NOTIFY pgrst, 'reload schema';
 

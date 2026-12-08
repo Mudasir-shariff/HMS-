@@ -227,7 +227,7 @@ export function renderPrescriptionPrintHtml(
         <h1 class="clinic-name">${esc(branding.hospitalName)}</h1>
         <p class="clinic-sub">${esc(branding.subtitle)}</p>
         <div class="muted">${esc(branding.address)}</div>
-        <div class="muted"><strong>M: ${esc(branding.phone)}</strong> · ${esc(branding.email)}</div>
+        <div class="muted"><strong>Ph : ${esc(branding.phone)}</strong> · ${esc(branding.email)}</div>
       </div>
     </div>
     <div class="header-right">
@@ -318,7 +318,7 @@ export function renderPrescriptionPrintHtml(
       <div class="addr-box">
         <div><strong>${esc(branding.address)}</strong></div>
         <div>${esc(branding.email)}</div>
-        <div style="font-weight:800;margin-top:2px;">M: ${esc(branding.phone)} &nbsp; ${esc(branding.subtitle)}</div>
+        <div style="font-weight:800;margin-top:2px;">Ph : ${esc(branding.phone)} &nbsp; ${esc(branding.subtitle)}</div>
         <div style="color:#475569;margin-top:2px;">${esc(CLINIC_BRANDING.opdTimingsKannada)}</div>
       </div>
       <div class="insurance-box">

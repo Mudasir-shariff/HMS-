@@ -634,7 +634,7 @@ export default function InPatientPage() {
                   <div>
                     <span className="font-bold text-sm text-[var(--text-strong)]">{resolveClinicBranding(settings).hospitalName}</span>
                     <p className="text-[10px] text-[var(--text-muted)]">{resolveClinicBranding(settings).address}</p>
-                    <p className="text-[10px] text-[var(--text-muted)]">M: {resolveClinicBranding(settings).phone}</p>
+                    <p className="text-[10px] text-[var(--text-muted)]">Ph : {resolveClinicBranding(settings).phone}</p>
                   </div>
                   <div className="text-right">
                     <span className="font-mono font-bold text-[var(--green-700)]">UAID: {dischargeTarget.uaid}</span>

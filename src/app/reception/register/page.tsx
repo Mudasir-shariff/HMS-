@@ -543,7 +543,7 @@ export default function RegisterPatientPage() {
           <div className="border-b border-dashed border-black pb-2 mb-2">
             <h2 className="font-bold text-sm uppercase">{resolveClinicBranding(settings).hospitalName}</h2>
             <p className="text-[9px] text-gray-700">{resolveClinicBranding(settings).address}</p>
-            <p className="text-[9px] text-gray-700">M: {resolveClinicBranding(settings).phone}</p>
+            <p className="text-[9px] text-gray-700">Ph : {resolveClinicBranding(settings).phone}</p>
             <p className="text-[10px] font-bold uppercase mt-1 tracking-wider border-t border-dotted border-gray-400 pt-1">
               OPD APPOINTMENT TOKEN
             </p>

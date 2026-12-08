@@ -543,17 +543,26 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     const html = renderPrescriptionPrintHtml(saved.prescription, {
       paperSize: 'A4',
       tokenNumber: 12,
+      hospitalAddress: '123, Healthcare Road, Bengaluru, Karnataka 560001',
+      hospitalPhone: '080-23456789',
+      hospitalEmail: 'contact@radhakrishnahospital.com',
+      hospitalSubtitle: 'MULTISPECIALITY CARE',
     });
 
     expect(html).not.toContain('Mobile:');
     expect(html).not.toContain('Token No.:');
+    expect(html).not.toContain('Healthcare Road');
+    expect(html).not.toContain('Bengaluru');
+    expect(html).not.toContain('560001');
+    expect(html).not.toContain('080-23456789');
+    expect(html).not.toContain('contact@radhakrishnahospital.com');
     expect(html).toContain('Date:');
     expect(html).toContain('class="diagnosis-text"');
     expect(html).toContain('font-size: 12.5pt');
     expect(html).toContain('Acute Lumbar Strain');
-    expect(html).toContain('Ward No. 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI-563 125');
+    expect(html).toContain('Ward No 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI');
     expect(html).toContain('radhakrishnahospital9@gmail.com');
-    expect(html).toContain('8618543336');
+    expect(html).toContain('Ph : 8618543336');
     expect(html).toContain('24 X 7 MATERNITY &amp; EMERGENCY TRAUMA CARE');
     expect(html).toContain('YESHASVINI SCHEME AVAILABLE');
     expect(html).toContain('Scan for Location');

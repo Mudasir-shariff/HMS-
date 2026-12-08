@@ -150,8 +150,8 @@ export default function PrivacyPolicyPage() {
             </p>
             <div className="p-4 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] text-xs space-y-1">
               <p className="font-semibold text-[var(--text-strong)]">Radhakrishna Hospital Grievance & Compliance Desk</p>
-              <p className="text-[var(--text-body)]">Ward No. 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI-563 125</p>
-              <p className="text-[var(--text-body)]">M: 8618543336 · Email: radhakrishnahospital9@gmail.com</p>
+              <p className="text-[var(--text-body)]">Ward No 10, N.R. Extension, Behind Municipal Park, Near Sri Rama Mandira, CHINTAMANI</p>
+              <p className="text-[var(--text-body)]">Ph : 8618543336 · Email: radhakrishnahospital9@gmail.com</p>
             </div>
           </section>
         </div>
