@@ -40,7 +40,7 @@ export async function POST(request: NextRequest) {
   }
   if (!canManageMedicineCatalog(staff.role)) {
     return NextResponse.json(
-      { error: 'Only doctors or administrators can add medicines to the database.' },
+      { error: 'Only authorised doctors can add medicines to the database.' },
       { status: 403 }
     );
   }
@@ -77,7 +77,7 @@ export async function DELETE(request: NextRequest) {
   }
   if (!canManageMedicineCatalog(staff.role)) {
     return NextResponse.json(
-      { error: 'Only doctors or administrators can delete saved medicines.' },
+      { error: 'Only authorised doctors can delete saved medicines.' },
       { status: 403 }
     );
   }

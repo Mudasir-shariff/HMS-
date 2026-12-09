@@ -35,10 +35,10 @@ const SYNTHETIC_DOCTOR: AuthenticatedStaff = {
   displayName: 'Dr. Synthetic Tester',
 };
 
-const SYNTHETIC_RECEPTIONIST: AuthenticatedStaff = {
+const SYNTHETIC_UNAUTHORIZED_STAFF: AuthenticatedStaff = {
   userId: '10000000-0000-4000-a000-000000000001',
-  role: 'receptionist',
-  displayName: 'Reception Desk',
+  role: 'receptionist' as any,
+  displayName: 'Removed Non-Doctor Desk',
 };
 
 function makeBasePayload(
@@ -297,8 +297,8 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
       idempotencyKey,
     });
 
-    // Receptionist blocked with FORBIDDEN
-    await expect(savePrescriptionOnServer(payload, SYNTHETIC_RECEPTIONIST)).rejects.toThrow(/FORBIDDEN/);
+    // Non-doctor staff blocked with FORBIDDEN
+    await expect(savePrescriptionOnServer(payload, SYNTHETIC_UNAUTHORIZED_STAFF)).rejects.toThrow(/FORBIDDEN/);
 
     // Doctor finalises
     const first = await savePrescriptionOnServer(payload, SYNTHETIC_DOCTOR);
@@ -493,7 +493,7 @@ describe('Prescription Engine V2 — 19-Category Dynamic Model & Clinical Valida
     await expect(
       saveFormularyMedicine(
         { displayName: 'Tab. Montair LC 10mg', dosageForm: 'tablet' },
-        SYNTHETIC_RECEPTIONIST
+        SYNTHETIC_UNAUTHORIZED_STAFF
       )
     ).rejects.toThrow(/FORBIDDEN/);
 

@@ -36,9 +36,6 @@ export async function GET(request: NextRequest) {
 
   if (visitId) query = query.eq('visit_id', visitId);
   if (patientId) query = query.eq('patient_id', patientId);
-  if (staff.role === 'receptionist') {
-    query = query.in('status', ['finalised', 'amended']);
-  }
 
   const { data: prescriptions, error } = await query;
   if (error) {

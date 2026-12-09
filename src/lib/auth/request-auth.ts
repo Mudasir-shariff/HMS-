@@ -10,7 +10,7 @@ export interface AuthenticatedStaff {
   displayName: string;
 }
 
-const VALID_ROLES: UserRole[] = ['admin', 'receptionist', 'doctor'];
+const VALID_ROLES: UserRole[] = ['doctor'];
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ParsedSessionCookie {
@@ -102,7 +102,7 @@ export async function authenticateStaffRequest(
     return {
       userId: verifiedUid,
       role: verifiedRole,
-      displayName: displayName || (verifiedRole === 'admin' ? 'Administrator' : 'Hospital Staff'),
+      displayName: displayName || 'Consultant Doctor',
     };
   }
 

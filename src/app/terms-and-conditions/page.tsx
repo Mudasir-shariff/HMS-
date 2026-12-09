@@ -53,7 +53,7 @@ export default function TermsAndConditionsPage() {
               1. Authorized User Eligibility & Credential Security
             </h2>
             <p>
-              Access to this platform is restricted exclusively to authenticated medical practitioners, registered nurses, reception coordinators, and designated hospital administrators affiliated with Radhakrishna Hospital.
+              Access to this platform is restricted exclusively to authorised medical practitioners affiliated with Radhakrishna Hospital.
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm text-[var(--text-body)]">
               <li>

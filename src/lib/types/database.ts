@@ -5,7 +5,7 @@
 
 // ── Enums ──
 
-export type UserRole = 'admin' | 'receptionist' | 'doctor';
+export type UserRole = 'doctor';
 
 export type VisitStatus =
   | 'waiting'       // in doctor queue

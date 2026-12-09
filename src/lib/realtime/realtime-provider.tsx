@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import { useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/lib/supabase/client';
 import { queryKeys } from '@/lib/query/keys';
-import type { Visit, Patient, Prescription, PrescriptionItem, FollowUpReminder } from '@/lib/types/database';
+import type { Visit, Patient, Prescription, PrescriptionItem } from '@/lib/types/database';
 import {
   type ConnectionStatus,
   REALTIME_SUBSCRIBE_TIMEOUT_MS,
@@ -19,8 +19,8 @@ const SHARED_HOSPITAL_CHANNEL = 'hospital-live-sync';
 let activeRealtimeChannel: any = null;
 
 /**
- * Ultra-fast (<30ms) WebSocket peer broadcast across all hospital terminals.
- * Sends data payloads directly to doctors, pharmacists, and receptionists
+ * Ultra-fast (<30ms) WebSocket peer broadcast across clinical sessions.
+ * Synchronizes patient, visit, and prescription updates directly
  * without waiting for database polling or HTTP REST round-trips.
  */
 export function broadcastChange(event: string, payload: any) {
@@ -503,41 +503,6 @@ export function RealtimeProvider({ children }: { children: React.ReactNode }) {
       () => {
         setLastSyncedAt(new Date());
         queryClient.invalidateQueries({ queryKey: queryKeys.settings.current });
-      }
-    );
-
-    // ── 9. CROSS-DESK FOLLOW-UP REMINDERS ──
-    channel.on(
-      'broadcast',
-      { event: 'follow_up_reminder_updated' },
-      ({ payload }: any) => {
-        const updated = payload?.reminder as FollowUpReminder | undefined;
-        setLastSyncedAt(new Date());
-        if (updated?.visit_id) {
-          queryClient.setQueryData<FollowUpReminder[]>(
-            queryKeys.followUpReminders.all,
-            (old = []) => {
-              const idx = old.findIndex((r) => r.visit_id === updated.visit_id);
-              if (idx >= 0) {
-                const next = [...old];
-                next[idx] = updated;
-                return next;
-              }
-              return [updated, ...old];
-            }
-          );
-        } else {
-          queryClient.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
-        }
-      }
-    );
-
-    channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'follow_up_reminders' },
-      () => {
-        setLastSyncedAt(new Date());
-        queryClient.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
       }
     );
 

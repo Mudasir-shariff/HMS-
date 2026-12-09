@@ -11,8 +11,8 @@
 --   4. Atomic sequences, advisory-locked token generator & registration RPC.
 --   5. RLS settings & grants compatible with Publishable and Secret API keys.
 --   6. Full Supabase Realtime publication + REPLICA IDENTITY FULL.
---   7. Legacy demo data purge & single-login portal accounts
---      (Receptionist: RKHOSPITAL | Doctor: Doctor@RK).
+--   7. Legacy demo data purge & single-login Doctor portal account
+--      (Doctor: Doctor@RK).
 -- =============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   email               TEXT,
   password            TEXT,
   full_name           TEXT NOT NULL,
-  role                TEXT NOT NULL DEFAULT 'receptionist',
+  role                TEXT NOT NULL DEFAULT 'doctor',
   phone               TEXT,
   is_active           BOOLEAN NOT NULL DEFAULT TRUE,
   specialization      TEXT,
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS public.user_profiles (
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE IF EXISTS public.user_profiles ALTER COLUMN role SET DEFAULT 'doctor';
 ALTER TABLE IF EXISTS public.user_profiles DROP CONSTRAINT IF EXISTS user_profiles_id_fkey;
 ALTER TABLE IF EXISTS public.user_profiles ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE IF EXISTS public.user_profiles ADD COLUMN IF NOT EXISTS password TEXT;
@@ -481,7 +482,7 @@ CREATE TABLE IF NOT EXISTS public.hospital_settings (
   prescription_paper_size TEXT DEFAULT 'A4',
   prescription_header     TEXT DEFAULT '24 X 7 MATERNITY & EMERGENCY TRAUMA CARE',
   prescription_footer     TEXT DEFAULT 'Please follow the doctor advice.',
-  default_printer         TEXT DEFAULT 'Reception Thermal Printer',
+  default_printer         TEXT DEFAULT 'Doctor Desk Printer',
   schedule_h_action       TEXT DEFAULT 'warn',
   whatsapp_enabled        BOOLEAN DEFAULT TRUE,
   whatsapp_template       TEXT DEFAULT 'Namaste {patient_name}, your token at {hospital_name} is #{token}.',
@@ -1020,12 +1021,15 @@ UPDATE public.visits
 SET status = 'completed', updated_at = NOW()
 WHERE status IN ('prescribed', 'dispensed');
 
--- Remove legacy pharmacist role accounts
-DELETE FROM public.user_profiles WHERE role = 'pharmacist';
+-- Remove legacy pharmacist & receptionist role accounts (preserve patients, visits, and prescriptions)
+DELETE FROM public.user_profiles
+WHERE role IN ('pharmacist', 'receptionist')
+   OR id = '10000000-0000-4000-a000-000000000001'
+   OR UPPER(email) = 'RKHOSPITAL';
 DO $$
 BEGIN
   IF to_regclass('public.users') IS NOT NULL THEN
-    EXECUTE 'DELETE FROM public.users WHERE role = ''pharmacist''';
+    EXECUTE 'DELETE FROM public.users WHERE role IN (''pharmacist'', ''receptionist'') OR UPPER(email) = ''RKHOSPITAL''';
   END IF;
 END $$;
 
@@ -1081,28 +1085,7 @@ DELETE FROM public.wards WHERE id IN (
   'e0000003-0000-0000-0000-000000000003'
 );
 
--- Seed standard Single-Login Hospital Portal Accounts (Receptionist & Doctor)
-INSERT INTO public.user_profiles (
-  id, email, password, full_name, role, is_active, consultation_fee, created_at, updated_at
-) VALUES (
-  '10000000-0000-4000-a000-000000000001',
-  'RKHOSPITAL',
-  'RK@26-1203',
-  'RK Hospital Reception',
-  'receptionist',
-  TRUE,
-  0,
-  NOW(),
-  NOW()
-) ON CONFLICT (id) DO UPDATE SET
-  email = EXCLUDED.email,
-  password = EXCLUDED.password,
-  full_name = EXCLUDED.full_name,
-  role = EXCLUDED.role,
-  is_active = TRUE,
-  deleted_at = NULL,
-  updated_at = NOW();
-
+-- Seed single-login Doctor Portal account (Doctor@RK)
 INSERT INTO public.user_profiles (
   id, email, password, full_name, role, specialization, consultation_room, consultation_fee, opd_timings, is_active, created_at, updated_at
 ) VALUES (

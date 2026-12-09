@@ -12,7 +12,6 @@ import {
   fetchSettings,
   fetchAuditLogs,
   fetchDeletedPatients,
-  fetchFollowUpReminders,
 } from '@/lib/api';
 
 export function useVisits(filters?: { doctorId?: string; status?: string; date?: string; onlyToday?: boolean }) {
@@ -111,16 +110,6 @@ export function useDeletedPatients() {
     queryFn: fetchDeletedPatients,
     staleTime: 5000,
     refetchInterval: 30000,
-  });
-}
-
-export function useFollowUpReminders(enabled = true) {
-  return useQuery({
-    queryKey: queryKeys.followUpReminders.all,
-    queryFn: fetchFollowUpReminders,
-    enabled,
-    staleTime: 5000,
-    refetchInterval: 15000,
   });
 }
 

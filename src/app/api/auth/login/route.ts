@@ -298,11 +298,11 @@ export async function POST(request: NextRequest) {
 
     const dbProfile = profileRes?.data;
     if (dbProfile) {
-      if (dbProfile.role === 'doctor' && dbProfile.id !== SINGLE_LOGIN_IDS.DOCTOR) {
+      if (dbProfile.role !== 'doctor' || dbProfile.id !== SINGLE_LOGIN_IDS.DOCTOR) {
         return NextResponse.json(
           {
             success: false,
-            error: 'Legacy doctor login disabled. Only the single hospital doctor login (Doctor@RK) is active.',
+            error: 'Doctor portal only: please sign in with the hospital doctor credentials (Doctor@RK).',
           },
           { status: 403 }
         );

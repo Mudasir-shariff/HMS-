@@ -370,7 +370,7 @@ export default function DoctorPage() {
             title={tab === 'queue' ? 'No patients in the queue' : 'No consultations completed today'}
             description={
               tab === 'queue'
-                ? 'Register a new patient above or open patients registered from reception here.'
+                ? 'Register a new patient above to start a consultation.'
                 : 'Completed consultations and prescribed records from today will appear here.'
             }
             action={

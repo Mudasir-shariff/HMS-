@@ -18,13 +18,6 @@ interface InternalFixedAccount extends FixedAccountDefinition {
 
 const FIXED_ACCOUNTS: InternalFixedAccount[] = [
   {
-    id: SINGLE_LOGIN_IDS.RECEPTIONIST,
-    username: 'RKHOSPITAL',
-    password: process.env.HMS_RECEPTION_PASSWORD || 'RK@26-1203',
-    fullName: 'RK Hospital Reception',
-    role: 'receptionist',
-  },
-  {
     id: SINGLE_LOGIN_IDS.DOCTOR,
     username: 'Doctor@RK',
     password: process.env.HMS_DOCTOR_PASSWORD || 'RK@1243',
@@ -52,7 +45,7 @@ export interface FixedAccountMatchResult {
 }
 
 /**
- * Verifies credentials against the configured single-login hospital portal accounts.
+ * Verifies credentials against the configured single-login Doctor portal account.
  * User ID matching is case-insensitive; password verification is strictly case-sensitive
  * and constant-time.
  */

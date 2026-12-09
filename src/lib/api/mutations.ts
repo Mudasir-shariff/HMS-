@@ -2,7 +2,7 @@ import { createClient } from '@/lib/supabase/client';
 import { getQueryClient } from '@/lib/query/provider';
 import { queryKeys } from '@/lib/query/keys';
 import { broadcastChange } from '@/lib/realtime/realtime-provider';
-import type { FollowUpReminder, FollowUpReminderStatus, Patient, PatientGender, Visit } from '@/lib/types/database';
+import type { Patient, PatientGender, Visit } from '@/lib/types/database';
 
 export interface RegisterPatientParams {
   name: string;
@@ -50,8 +50,7 @@ export interface RegisterResult {
 }
 
 /**
- * Register a patient and generate daily token + visit number atomically via Postgres RPC.
- * Guaranteed no duplicate tokens even with concurrent receptionists.
+ * Register a patient and generate a daily visit atomically via Postgres RPC.
  */
 export async function registerPatientAndVisitAtomic(
   params: RegisterPatientParams
@@ -263,58 +262,4 @@ export async function registerPatientAndVisitAtomic(
   client.invalidateQueries({ queryKey: queryKeys.visits.all });
 
   return { patient, visit };
-}
-
-export interface UpdateFollowUpReminderParams {
-  visitId: string;
-  status?: FollowUpReminderStatus;
-  openedWhatsapp?: boolean;
-  notes?: string | null;
-  openedAt?: string | null;
-  sentAt?: string | null;
-  confirmedAt?: string | null;
-  updatedAt?: string;
-}
-
-export async function updateFollowUpReminder(
-  params: UpdateFollowUpReminderParams
-): Promise<FollowUpReminder> {
-  const response = await fetch(
-    `/api/follow-ups/${encodeURIComponent(params.visitId)}/reminder`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        status: params.status,
-        openedWhatsapp: params.openedWhatsapp,
-        notes: params.notes,
-        openedAt: params.openedAt,
-        sentAt: params.sentAt,
-        confirmedAt: params.confirmedAt,
-        updatedAt: params.updatedAt,
-      }),
-    }
-  );
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || !data?.reminder) {
-    throw new Error(data?.error || 'Failed to save follow-up reminder status.');
-  }
-
-  const reminder = data.reminder as FollowUpReminder;
-  const client = getQueryClient();
-  client.setQueryData<FollowUpReminder[]>(queryKeys.followUpReminders.all, (old = []) => {
-    const idx = old.findIndex((r) => r.visit_id === reminder.visit_id);
-    if (idx >= 0) {
-      const next = [...old];
-      next[idx] = reminder;
-      return next;
-    }
-    return [reminder, ...old];
-  });
-  broadcastChange('follow_up_reminder_updated', { reminder });
-  client.invalidateQueries({ queryKey: queryKeys.followUpReminders.all });
-
-  return reminder;
 }

@@ -18,6 +18,16 @@ const PUBLIC_PATHS = [
   '/api/auth',
 ];
 
+function redirectCleanToLogin(request: NextRequest, errorParam?: string): NextResponse {
+  const loginUrl = new URL(errorParam ? `/login?error=${errorParam}` : '/login', request.url);
+  const res = NextResponse.redirect(loginUrl);
+  res.cookies.delete('hms_session_user');
+  res.cookies.delete('hms_role');
+  res.cookies.delete('hms_verified_role');
+  res.cookies.delete('hms_verified_uid');
+  return res;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -36,36 +46,31 @@ export async function proxy(request: NextRequest) {
       request: { headers: request.headers },
     });
 
-    const supabase = createServerClient(
-      supabaseUrl,
-      supabaseKey,
-      {
-        cookies: {
-          getAll() {
-            return request.cookies.getAll();
-          },
-          setAll(cookiesToSet) {
-            cookiesToSet.forEach(({ name, value, options }) => {
-              request.cookies.set(name, value);
-              response.cookies.set(name, value, options);
-            });
-          },
+    const supabase = createServerClient(supabaseUrl, supabaseKey, {
+      cookies: {
+        getAll() {
+          return request.cookies.getAll();
         },
-      }
-    );
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            request.cookies.set(name, value);
+            response.cookies.set(name, value, options);
+          });
+        },
+      },
+    });
 
     const {
       data: { session },
     } = await supabase.auth.getSession();
 
     if (session) {
-      // Check cached verified role cookie first (0ms DB roundtrip)
       const cachedRole = request.cookies.get('hms_verified_role')?.value as UserRole | undefined;
       const cachedUid = request.cookies.get('hms_verified_uid')?.value;
 
       let role: UserRole | undefined;
 
-      if (cachedUid === session.user.id && cachedRole) {
+      if (cachedUid === session.user.id && cachedRole === 'doctor') {
         role = cachedRole;
       } else {
         const { data: profile } = await supabase
@@ -75,7 +80,14 @@ export async function proxy(request: NextRequest) {
           .single();
 
         if (!profile || !profile.is_active) {
-          return NextResponse.redirect(new URL('/login?error=account_inactive', request.url));
+          return redirectCleanToLogin(request, 'account_inactive');
+        }
+
+        if (profile.role !== 'doctor') {
+          if (pathname.startsWith('/api/')) {
+            return NextResponse.json({ error: 'Doctor access only.' }, { status: 403 });
+          }
+          return redirectCleanToLogin(request);
         }
 
         role = profile.role as UserRole;
@@ -84,7 +96,6 @@ export async function proxy(request: NextRequest) {
           request.nextUrl.protocol === 'https:' ||
           request.headers.get('x-forwarded-proto') === 'https';
 
-        // Cache verified role across desk session (30 days)
         response.cookies.set('hms_verified_role', role, {
           maxAge: 60 * 60 * 24 * 30,
           path: '/',
@@ -101,54 +112,25 @@ export async function proxy(request: NextRequest) {
         });
       }
 
-      if (pathname.startsWith('/api/follow-ups')) {
-        if (role !== 'receptionist' && role !== 'admin') {
-          return NextResponse.json(
-            { error: 'Only Reception or Admin staff can manage follow-up reminders.' },
-            { status: 403 }
-          );
-        }
-        return response;
-      }
-
-      if (pathname.startsWith('/api/prescriptions')) {
-        if (request.method !== 'GET' && role !== 'doctor') {
-          return NextResponse.json(
-            { error: 'Only authorised doctors can create, modify, or finalise prescriptions.' },
-            { status: 403 }
-          );
-        }
-        return response;
-      }
-
-      if (pathname.startsWith('/api/patients')) {
-        return response;
-      }
-
-      if (pathname !== '/' && !canAccess(role, pathname)) {
-        if (pathname.startsWith('/api/')) {
-          return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-        }
-        return NextResponse.redirect(new URL(ROLE_HOME[role], request.url));
+      if (pathname !== '/' && !canAccess(role, pathname) && !pathname.startsWith('/api/')) {
+        return NextResponse.redirect(new URL(ROLE_HOME[role] || '/doctor', request.url));
       }
 
       return response;
     }
   }
 
-  // 3. Fallback / Cookie session check (server-verified httpOnly cookie prioritized):
-  let roleCookie = (
-    request.cookies.get('hms_verified_role')?.value ||
-    request.cookies.get('hms_role')?.value
-  ) as UserRole | undefined;
+  // 3. Fallback / Cookie session check (server-verified httpOnly cookie prioritized)
+  let rawRole: string | undefined =
+    request.cookies.get('hms_verified_role')?.value || request.cookies.get('hms_role')?.value;
 
-  if (!roleCookie) {
+  if (!rawRole) {
     const sessionCookie = request.cookies.get('hms_session_user')?.value;
     if (sessionCookie) {
       try {
         const parsed = JSON.parse(decodeURIComponent(sessionCookie));
         if (parsed?.role) {
-          roleCookie = parsed.role as UserRole;
+          rawRole = String(parsed.role);
         }
       } catch {
         // invalid cookie
@@ -156,50 +138,17 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  // If no session and no role cookie on protected path, redirect to single login (or return 401 for API routes)
-  if (!roleCookie && !isPublicPath) {
+  if (!rawRole || rawRole !== 'doctor') {
     if (pathname.startsWith('/api/')) {
       return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     }
-    return NextResponse.redirect(new URL('/login', request.url));
+    return rawRole ? redirectCleanToLogin(request) : NextResponse.redirect(new URL('/login', request.url));
   }
 
-  // API authorization check
-  if (pathname.startsWith('/api/follow-ups')) {
-    if (roleCookie !== 'receptionist' && roleCookie !== 'admin') {
-      return NextResponse.json(
-        { error: 'Only Reception or Admin staff can manage follow-up reminders.' },
-        { status: 403 }
-      );
-    }
-    return NextResponse.next();
-  }
+  const roleCookie = rawRole as UserRole;
 
-  if (pathname.startsWith('/api/prescriptions')) {
-    if (request.method !== 'GET' && roleCookie !== 'doctor') {
-      return NextResponse.json(
-        { error: 'Only authorised doctors can create, modify, or finalise prescriptions.' },
-        { status: 403 }
-      );
-    }
-    return NextResponse.next();
-  }
-
-  if (pathname.startsWith('/api/patients')) {
-    return NextResponse.next();
-  }
-
-  // Lock down /register for non-admin sessions in single-login mode
-  if (pathname.startsWith('/register') && roleCookie !== 'admin') {
-    return NextResponse.redirect(new URL(roleCookie ? ROLE_HOME[roleCookie] : '/login', request.url));
-  }
-
-  // If role cookie exists, enforce role-based access control
-  if (roleCookie && pathname !== '/' && !canAccess(roleCookie, pathname)) {
-    if (pathname.startsWith('/api/')) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    }
-    return NextResponse.redirect(new URL(ROLE_HOME[roleCookie], request.url));
+  if (pathname !== '/' && !pathname.startsWith('/api/') && !canAccess(roleCookie, pathname)) {
+    return NextResponse.redirect(new URL(ROLE_HOME[roleCookie] || '/doctor', request.url));
   }
 
   return NextResponse.next();

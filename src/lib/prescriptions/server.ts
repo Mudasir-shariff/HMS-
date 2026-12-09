@@ -173,12 +173,12 @@ export function canCreateOrModifyPrescription(role: UserRole): boolean {
   return isDoctorRole(role);
 }
 
-export function canViewPrescription(role: UserRole, status?: PrescriptionLifecycleStatus): boolean {
-  if (role === 'doctor' || role === 'admin') return true;
-  if (role === 'receptionist') {
-    return status === 'finalised' || status === 'amended';
-  }
-  return false;
+export function canViewPrescription(
+  role: UserRole,
+  _status?: PrescriptionLifecycleStatus
+): boolean {
+  void _status;
+  return isDoctorRole(role);
 }
 
 function isMissingSchemaFeatureError(err: { code?: string; message?: string } | null | undefined): boolean {
@@ -901,7 +901,7 @@ export async function deleteDoctorTemplate(id: string, staff: AuthenticatedStaff
 // -----------------------------------------------------------------------------
 
 export function canManageMedicineCatalog(role: UserRole): boolean {
-  return isDoctorRole(role) || role === 'admin';
+  return isDoctorRole(role);
 }
 
 function buildMedicineSlug(prefix: string, displayName: string, dosageForm: string): string {

@@ -6,9 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   ClipboardList,
   Stethoscope,
-  BedDouble,
-  BarChart3,
-  Settings,
   Menu,
   X,
   Activity,
@@ -29,36 +26,19 @@ import { Dialog } from '@/components/ui';
 import { useShellUi } from './shell-context';
 
 const ICON_MAP: Record<string, React.ElementType> = {
-  ClipboardList,
   Stethoscope,
-  BedDouble,
-  BarChart3,
-  Settings,
-  Shield,
   Activity,
 };
 
-// Role-based navigation items
+// Doctor-only navigation items
 const ROLE_NAV: Record<string, { name: string; href: string; iconName: string }[]> = {
-  admin: [
-    { name: 'Admin Panel', href: '/admin', iconName: 'Shield' },
-    { name: 'Reception', href: '/reception', iconName: 'ClipboardList' },
-    { name: 'Doctor Queue', href: '/doctor', iconName: 'Stethoscope' },
-    { name: 'In-Patient', href: '/ip', iconName: 'BedDouble' },
-    { name: 'Analytics', href: '/analytics', iconName: 'BarChart3' },
-    { name: 'Settings', href: '/settings', iconName: 'Settings' },
-  ],
-  receptionist: [
-    { name: 'Reception Desk', href: '/reception', iconName: 'ClipboardList' },
-    { name: 'In-Patient (IP)', href: '/ip', iconName: 'BedDouble' },
-  ],
   doctor: [
     { name: 'My Patient Queue', href: '/doctor', iconName: 'Stethoscope' },
     { name: 'Prescription Pad', href: '/doctor/prescribe', iconName: 'Activity' },
   ],
 };
 
-const AUTH_PATHS = ['/login', '/register', '/privacy-policy', '/terms-and-conditions'];
+const AUTH_PATHS = ['/login', '/privacy-policy', '/terms-and-conditions'];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -100,8 +80,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Role permissions guard
   const hasAccess = canAccess(user.role, pathname) || pathname === '/';
   const roleLabels: Record<string, string> = {
-    admin: 'Super Admin',
-    receptionist: 'Receptionist',
     doctor: 'Consultant Doctor',
   };
 
@@ -382,9 +360,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Your account role (<strong>{roleLabels[user.role]}</strong>) does not have permission to view this department.
                 Each department is strictly isolated in the Hospital Management System.
               </p>
-              <Link href={ROLE_HOME[user.role]}>
+              <Link href={ROLE_HOME[user.role] || '/doctor'}>
                 <button className="h-10 px-5 rounded-[var(--r-control)] bg-[var(--green-900)] text-white text-xs font-medium hover:brightness-95 transition-all inline-flex items-center gap-2">
-                  Return to {roleLabels[user.role]} Portal
+                  Return to {roleLabels[user.role] || 'Doctor'} Portal
                   <ArrowRight size={14} />
                 </button>
               </Link>

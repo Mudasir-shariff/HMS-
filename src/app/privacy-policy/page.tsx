@@ -102,22 +102,10 @@ export default function PrivacyPolicyPage() {
               Access to patient records is strictly governed by institutional role separation:
             </p>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1">
-              <div className="p-3 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)]">
+              <div className="p-3 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)] md:col-span-2">
                 <p className="font-semibold text-[var(--text-strong)] mb-1">Consultant Doctors</p>
                 <p className="text-[var(--text-muted)]">
-                  Authorized to examine assigned patient vitals, review medical histories, record diagnoses, and issue clinical prescriptions.
-                </p>
-              </div>
-              <div className="p-3 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)]">
-                <p className="font-semibold text-[var(--text-strong)] mb-1">Reception Staff</p>
-                <p className="text-[var(--text-muted)]">
-                  Manage patient demographic registrations, assign OPD tokens, and monitor clinic waiting queues without clinical note editing rights.
-                </p>
-              </div>
-              <div className="p-3 rounded-[var(--r-tile)] bg-[var(--bg-tile)] border border-[var(--line-soft)]">
-                <p className="font-semibold text-[var(--text-strong)] mb-1">Hospital Administrators</p>
-                <p className="text-[var(--text-muted)]">
-                  Oversee system configuration, hospital pricing, formulary inventory, and authorized staff accounts.
+                  Authorized to register OPD patients, review medical histories and allergies, record diagnoses, manage the clinic formulary, and issue clinical prescriptions.
                 </p>
               </div>
             </div>

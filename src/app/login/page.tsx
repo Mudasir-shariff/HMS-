@@ -32,7 +32,7 @@ function LoginForm() {
   // Redirect already authenticated staff straight to their department portal
   useEffect(() => {
     if (!authLoading && user && !errorParam) {
-      router.replace(ROLE_HOME[user.role] || '/');
+      router.replace(ROLE_HOME[user.role] || '/doctor');
     }
   }, [authLoading, user, errorParam, router]);
 
@@ -68,9 +68,9 @@ function LoginForm() {
     });
 
     if (res.role) {
-      router.push(ROLE_HOME[res.role as UserRole] || '/');
+      router.push(ROLE_HOME[res.role as UserRole] || '/doctor');
     } else {
-      router.push('/');
+      router.push('/doctor');
     }
   }
 
@@ -86,7 +86,7 @@ function LoginForm() {
             RADHA KRISHNA HMS
           </h1>
           <p className="text-xs font-medium text-[var(--text-muted)] mt-1 tracking-wide uppercase">
-            Healthcare Management System · Staff Portal
+            Healthcare Management System · Doctor Portal
           </p>
           <a
             href="https://opti-x.in"
